@@ -1,0 +1,21 @@
+# 비밀값 — 절대 올리지 않음
+.env
+
+# 받아 온 공시 원본·중간 결과 (다시 받을 수 있고 용량이 큼)
+data/
+
+# 파이썬·도구가 만드는 파일
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# 편집기·OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code 개인 설정
+.claude/settings.local.json

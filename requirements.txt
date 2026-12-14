@@ -1,0 +1,5 @@
+# 설치: python -m pip install -r requirements.txt
+pandas>=2.2          # 표 다루기, KIND 상장폐지 파일 읽기
+lxml>=5.0            # pandas.read_html 이 KIND 파일(내용은 HTML)을 읽을 때 필요
+python-dotenv>=1.0   # .env 에서 API 키 읽기
+pytest>=8.0          # 자동 테스트
