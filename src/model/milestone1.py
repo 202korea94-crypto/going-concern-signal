@@ -29,6 +29,25 @@ from src.extract.gc_table import current_row, gc_flag  # noqa: E402
 NOT_DISTRESS = re.compile(r"합병|이전상장|기업인수목적|스팩|신청에 의한|존속기간|완전자회사|유가증권시장 상장|코스닥시장 상장|증권거래소 상장"
                           r"|증권투자회사법|해산 사유 발생|상장예비심사|지정자문인")
 ADEQ = re.compile(r"^적정")
+# 1-5: 거래소 공시 제목으로 '폐지 사유 발생' 사건을 고른다 (해소·제외·우려 공시는 뺌)
+NEG_EVENT = re.compile(r"해소|제외|우려|미진행|해제 \(상장적격성")
+EVENT_NARROW = re.compile(r"상장폐지 ?사유 ?발생|형식적상장폐지|상장폐지 결정|상장폐지에 따른 정리매매 개시|상장폐지 기준 해당")
+EVENT_BROAD = re.compile(EVENT_NARROW.pattern + r"|상장적격성 ?실질심사 ?(대상 ?결정|대상 ?\(사유발생\)|사유 ?발생)|실질심사사유발생")
+
+
+def events(year: int) -> pd.DataFrame:
+    """그해 거래소 공시 중 폐지 사유 발생 사건 — 회사별 첫 날짜 (좁은·넓은 기준)."""
+    p = next(PROCESSED.glob(f"exchange_{year}-01-01_{year}-12-31.csv"), None)
+    if p is None:
+        return pd.DataFrame(columns=["narrow", "broad"])
+    df = pd.read_csv(p, dtype=str).fillna("")
+    t = df.report_nm.str.replace(r"\s+", " ", regex=True)
+    df = df[~t.str.contains(NEG_EVENT)]
+    t = df.report_nm.str.replace(r"\s+", " ", regex=True)
+    df["d"] = pd.to_datetime(df.rcept_dt)
+    nar = df[t.str.contains(EVENT_NARROW)].groupby("corp_code").d.min()
+    bro = df[t.str.contains(EVENT_BROAD.pattern.replace("(", "(?:"))].groupby("corp_code").d.min()
+    return pd.DataFrame({"narrow": nar, "broad": bro})
 
 
 def first_report(year: int) -> pd.DataFrame:
@@ -74,6 +93,9 @@ def build() -> pd.DataFrame:
     a["other_delist"] = a.delist_d.notna() & ~a.distress_delist
     a["dl_cal"] = a.distress_delist & (a.delist_d.dt.year == 2025)
     a["dl_1y"] = a.distress_delist & (a.delist_d > a.rdate) & (a.delist_d <= a.rdate + pd.DateOffset(years=1))
+    ev = events(2025)
+    a["ev_narrow"] = a.corp_code.map(ev.get("narrow", pd.Series(dtype="datetime64[ns]"))).notna()
+    a["ev_broad"] = a.corp_code.map(ev.get("broad", pd.Series(dtype="datetime64[ns]"))).notna()
     a["spac"] = a.corp_name.str.contains("기업인수목적|스팩")
     a["reit"] = a.corp_name.str.contains("리츠|부동산투자회사|위탁관리")
     a["dec"] = a.stlm_dt.str.endswith("12-31")
@@ -96,7 +118,9 @@ def main() -> int:
     print("금감원 발표: 계중불  84곳 중 부실  27 ( 32.1%) | 미기재  ?곳 중 ? ( 1.4%)\n")
     gcs = {"(a) API 강조사항": a.gc_api, "(b) 원문 칸 '예'": a.gc_table.eq("예"), "(c) 둘 중 하나": a.gc_api | a.gc_table.eq("예"),
            "(d) (c)+'?'도 예": a.gc_api | a.gc_table.isin(["예", "?"])}
-    bads = {"비적정 or 폐지(2025년)": a.bad_opinion | a.dl_cal, "비적정 or 폐지(접수 후 1년)": a.bad_opinion | a.dl_1y}
+    bads = {"비적정 or 폐지(2025년)": a.bad_opinion | a.dl_cal, "비적정 or 폐지(접수 후 1년)": a.bad_opinion | a.dl_1y,
+            "+ 2025 폐지사유발생(좁게)": a.bad_opinion | a.dl_cal | a.ev_narrow,
+            "+ 2025 폐지사유발생(넓게)": a.bad_opinion | a.dl_cal | a.ev_broad}
     subsets = {"전체": a.index == a.index, "스팩·리츠 제외": ~(a.spac | a.reit), "스팩·리츠 제외 + 12월 결산": ~(a.spac | a.reit) & a.dec}
     rows = []
     for sn, sm in subsets.items():
@@ -105,7 +129,7 @@ def main() -> int:
         for gn, g in gcs.items():
             for bn, b in bads.items():
                 line = two_by_two(s, g[sm], b[sm])
-                print(f"  {gn:<14} × {bn:<20} {line}")
+                print(f"  {gn:<14} × {bn:<22} {line}")
                 rows.append({"subset": sn, "gc": gn, "bad": bn, "gc_n": int(g[sm].sum()), "gc_bad": int((g & b)[sm].sum()),
                              "non_n": int((~g)[sm].sum()), "non_bad": int((~g & b)[sm].sum())})
     pd.DataFrame(rows).to_csv(PROCESSED / "milestone1.csv", index=False, encoding="utf-8-sig")
