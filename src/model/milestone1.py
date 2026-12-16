@@ -77,6 +77,12 @@ def build() -> pd.DataFrame:
     a["gc_api"] = a.emphs.str.replace(r"\s+", "", regex=True).str.contains("계속기업")
     tbl = gc_from_table(2024)
     a["gc_table"] = a.corp_code.map(tbl).fillna("미수집")
+    # '?' 칸을 사람이 확인한 결과 (reports/gc_review_<연도>.csv) — 감사보고서 첨부의 계중불 문장으로 확인한 것만 '예'
+    rv = ROOT / "reports" / "gc_review_2024.csv"
+    if rv.exists():
+        review = pd.read_csv(rv, dtype=str).set_index("corp_name").decision
+        hit = a.gc_table.eq("?") & a.corp_name.isin(review.index)
+        a.loc[hit, "gc_table"] = a.loc[hit, "corp_name"].map(review).replace({"예": "예(확인)"})
     a["rdate"] = pd.to_datetime(a.rcept_no.str[:8])
 
     b = first_report(2025).set_index("corp_code")
@@ -116,8 +122,8 @@ def main() -> int:
     print(f"모집단: 2024 별도 적정 {len(a):,}곳 · 원문 계중불 열 미수집 {miss:,}곳" + (" (수집 중이면 숫자가 바뀜)" if miss else ""))
     print(f"원문 칸 판정: {a.gc_table.value_counts().to_dict()}")
     print("금감원 발표: 계중불  84곳 중 부실  27 ( 32.1%) | 미기재  ?곳 중 ? ( 1.4%)\n")
-    gcs = {"(a) API 강조사항": a.gc_api, "(b) 원문 칸 '예'": a.gc_table.eq("예"), "(c) 둘 중 하나": a.gc_api | a.gc_table.eq("예"),
-           "(d) (c)+'?'도 예": a.gc_api | a.gc_table.isin(["예", "?"])}
+    gcs = {"(a) API 강조사항": a.gc_api, "(b) 원문 칸 '예'": a.gc_table.isin(["예", "예(확인)"]), "(c) 둘 중 하나": a.gc_api | a.gc_table.isin(["예", "예(확인)"]),
+           "(d) (c)+'?'도 예": a.gc_api | a.gc_table.isin(["예", "예(확인)", "?"])}
     bads = {"비적정 or 폐지(2025년)": a.bad_opinion | a.dl_cal, "비적정 or 폐지(접수 후 1년)": a.bad_opinion | a.dl_1y,
             "+ 2025 폐지사유발생(좁게)": a.bad_opinion | a.dl_cal | a.ev_narrow,
             "+ 2025 폐지사유발생(넓게)": a.bad_opinion | a.dl_cal | a.ev_broad}
