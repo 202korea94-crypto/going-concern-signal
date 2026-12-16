@@ -87,3 +87,46 @@ def current_row(rows: list[dict]) -> dict | None:
     first = rows[0]["pos"]
     block = [r for r in rows if r["pos"] == first]
     return next((r for r in block if r["kind"].startswith("감사")), None)
+
+
+# 감사인이 쓴 감사보고서의 계중불 문장 (2-1 에서 확인한 방식, 2-3 에서 다듬음)
+# 계중불이 있으면 단정형 '…계속기업으로서의 존속능력에 유의적 의문을 제기할 만한 (중요한) 불확실성이 존재함을 나타냅니다/의미합니다'.
+# 모든 감사보고서의 '감사인의 책임' 부분에 들어가는 조건형 '…존재한다고 결론을 내리는 경우'는 세지 않는다.
+# 2-3: '같은 문장 안에 계속기업' 조건 추가 — 핵심감사사항의 '손상검토 가정의 추정에 불확실성이 존재함을 의미' 를 잘못 잡았음 (신흥에스이씨)
+GC_SENTENCE = re.compile(r"불확실성이\s*존재함을\s*(나타|의미)")
+CONDITIONAL = re.compile(r"경우|평가하고|결론을 내리")
+
+
+def sentences_with(t: str, word: str = "계속기업", limit: int = 8, width: int = 400) -> list[str]:
+    """'계속기업'이 들어간 문장들 — 판정 규칙을 바꿔도 다시 받지 않도록 원문 대신 저장한다."""
+    out = []
+    for s in re.split(r"(?<=다\.)\s*", t):
+        if word in s and not CONDITIONAL.search(s):
+            out.append(s.strip()[:width])
+            if len(out) >= limit:
+                break
+    return out
+
+
+# 2-4: v3 문장으로 찾은 다른 표현 (감사인마다 문장이 조금씩 다름)
+GC_HEADING = re.compile(r"계속기업\s*관련\s*중요한\s*불확실성.{0,40}(주의를\s*기울여야|단락에\s*기술된)")   # 지엔코·로지스몬
+GC_DOUBT = re.compile(r"존속능력에\s*(대하여|대해)?\s*(유의적|중대한)인?\s*의문을\s*(제기|초래)(합니다|하고\s*있습니다|하였습니다)")  # 노보믹스·로지스몬
+
+
+def is_gc_sentence(s: str) -> bool:
+    """단정형 계중불 문장인가. '…존재하는지 여부에 대하여 결론을 내립니다'(모든 보고서의 조건형)는 아님."""
+    if "여부에" in s or "할 수 있는" in s:
+        return False
+    if GC_HEADING.search(s):
+        return True
+    return "계속기업" in s and (bool(GC_SENTENCE.search(s)) or bool(GC_DOUBT.search(s))) and not CONDITIONAL.search(s)
+
+
+def audit_report_gc(text: str) -> dict:
+    """첨부 감사보고서 하나 → {'kind': 별도/연결, 'gc': bool, 'snippet', 'sentences'}."""
+    t = _text(text)
+    head = t[:1500]
+    kind = "연결" if re.search(r"연결\s*재무제표|연결감사보고서", head) else "별도"
+    sents = sentences_with(t)
+    hit = next((s for s in sents if is_gc_sentence(s)), "")
+    return {"kind": kind, "gc": bool(hit), "snippet": hit, "sentences": sents}

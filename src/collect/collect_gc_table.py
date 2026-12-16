@@ -1,6 +1,6 @@
 """1-3 수집: 사업보고서 원문에서 '계속기업 관련 중요한 불확실성' 열을 읽어 저장한다 (API 에 없는 열).
 
-    python src/collect/collect_gc_table.py --year 2024            # audit_2024.csv 의 회사 전부 (약 2,600곳, 1시간 안팎)
+    python src/collect/collect_gc_table.py --year 2024            # audit_2024.csv 의 회사 전부 (약 2,600곳, 1시간 안팎) → gc_table_2024_v2.jsonl
     python src/collect/collect_gc_table.py --year 2024 --limit 10
 
 설계
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.collect.check_sources import PROCESSED, get, load_key  # noqa: E402
-from src.extract.gc_table import gc_flag, gc_rows  # noqa: E402
+from src.extract.gc_table import audit_report_gc, gc_flag, gc_rows  # noqa: E402
 
 
 def target_reports(year: int):
@@ -37,13 +37,21 @@ def target_reports(year: int):
     return cur.sort_values("rcept_no").groupby("corp_code").first().reset_index()[["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt"]]
 
 
-def main_xml(data: bytes) -> str:
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        name = max(z.namelist(), key=lambda n: z.getinfo(n).file_size)     # 본문이 가장 큼 (나머지는 감사보고서 첨부)
-        raw = z.read(name)
+def _decode(raw: bytes) -> str:
     m = re.search(rb'encoding="([\w-]+)"', raw[:200])
     enc = m.group(1).decode() if m else "utf-8"
     return raw.decode("cp949" if enc.lower() in ("euc-kr", "euckr") else enc, errors="replace")
+
+
+def split_zip(data: bytes) -> tuple[str, list[str]]:
+    """(본문, 첨부들). 본문이 가장 크고 나머지는 대개 감사보고서·연결감사보고서 첨부."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = sorted(z.namelist(), key=lambda n: -z.getinfo(n).file_size)
+        return _decode(z.read(names[0])), [_decode(z.read(n)) for n in names[1:]]
+
+
+def main_xml(data: bytes) -> str:
+    return split_zip(data)[0]
 
 
 def main(argv=None) -> int:
@@ -54,7 +62,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     key = load_key()
     todo = target_reports(a.year)
-    out = PROCESSED / f"gc_table_{a.year}.jsonl"
+    # v2 (2-2): 감사보고서 첨부의 계중불 판정 추가 / v3 (2-3): '계속기업' 문장 자체를 저장 → 규칙을 고쳐도 다시 받지 않음
+    out = PROCESSED / f"gc_table_{a.year}_v3.jsonl"
     done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:
@@ -78,13 +87,17 @@ def main(argv=None) -> int:
                     break
                 stat[f"오류 {code or '?'}"] += 1
                 continue
-            rows = gc_rows(main_xml(data))
+            body, attachments = split_zip(data)
+            rows = gc_rows(body)
+            audits = [audit_report_gc(x) for x in attachments]
             for x in rows:
                 x["flag"] = gc_flag(x["gc"])
             cur = [x for x in rows if x["pos"] == "당기" and x["kind"].startswith("감사")]
             stat["표 없음" if not rows else f"당기 별도 {cur[0]['flag'] if cur else '줄 없음'}"] += 1
+            sep = [x for x in audits if x["kind"] == "별도"]
+            stat["감사보고서 첨부 없음" if not audits else f"첨부 별도 계중불 {'예' if any(x['gc'] for x in sep) else '아니오'}"] += 1
             f.write(json.dumps({"corp_code": r.corp_code, "corp_name": r.corp_name, "stock_code": r.stock_code,
-                                "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows}, ensure_ascii=False) + "\n")
+                                "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows, "audits": audits}, ensure_ascii=False) + "\n")
             f.flush()
             time.sleep(a.sleep)
             if i % 100 == 0:

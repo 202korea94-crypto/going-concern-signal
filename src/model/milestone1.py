@@ -59,7 +59,9 @@ def first_report(year: int) -> pd.DataFrame:
 
 
 def gc_from_table(year: int) -> dict[str, str]:
-    p = PROCESSED / f"gc_table_{year}.jsonl"
+    p = PROCESSED / f"gc_table_{year}_v2.jsonl"
+    if not p.exists():
+        p = PROCESSED / f"gc_table_{year}.jsonl"
     out = {}
     if p.exists():
         for l in p.read_text(encoding="utf-8").splitlines():
