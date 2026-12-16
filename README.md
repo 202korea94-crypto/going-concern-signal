@@ -12,8 +12,8 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| 0 | 데이터 소스 확인 (`src/collect/check_sources.py`) — 결과는 `docs/LOG.md` | API 확인 완료, KIND 남음 |
-| 1 | 2024 사업연도 수집 → 계중불 표시 → 금감원 수치 재현 | |
+| 0 | 데이터 소스 확인 (`src/collect/check_sources.py`) — 결과는 `docs/LOG.md` | 완료 (2026-12-16) |
+| 1 | 2024 사업연도 수집 → 계중불 표시 → 금감원 수치 재현 | 다음 |
 | 2 | 2019~2025 확장, 원문 100건 수작업 검증, 판별 방법 3가지 비교 | |
 | 3 | 사전 예측 커밋 | |
 | 4 | 재무변수 결합, 로지스틱 회귀, 사전 예측 채점 | |
@@ -36,3 +36,12 @@ data/processed  가공 결과 (저장소에 안 올림)
 src/collect     수집     src/extract  계중불 판별     src/model  모델
 notebooks       분석 노트   reports     결과 표·그림
 ```
+
+## 데이터 출처와 받은 조건
+
+| 자료 | 받는 법 | 받은 날 · 조건 |
+|---|---|---|
+| 감사의견 | OpenDART `accnutAdtorNmNdAdtOpinion` (사업보고서 11011) | 스크립트가 받음, 원본 JSON 은 `data/raw/audit_opinion/<연도>/` |
+| 고유번호 | OpenDART `corpCode.xml` | 스크립트가 받음 (`data/raw/corpCode.zip`) |
+| 상장폐지 | KIND > 투자유의사항 > 기타사항 > 상장폐지현황 → 엑셀 | 2026-12-16, 폐지일 1999-01-04 ~ 2026-12-09, 1,807건 → `data/raw/kind_delisted.xls` |
+

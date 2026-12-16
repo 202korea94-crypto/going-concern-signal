@@ -139,24 +139,29 @@ def summarize_audit(results: dict[str, dict], names: dict[str, str]) -> dict:
 
 # ---------- 3. KIND 상장폐지 목록 ----------
 
+def read_kind(path: Path):
+    """KIND 파일은 확장자만 xls 이고 내용은 HTML. 인코딩은 파일 안의 선언(charset=EUC-KR)을 따른다.
+    (처음엔 utf-8 부터 시도했는데, 오류 없이 깨진 글자로 읽혀 열 이름을 못 찾았다 — 0단계에서 겪음)
+    종목코드는 문자로 읽는다: 숫자로 읽으면 앞자리 0 이 사라진다."""
+    import pandas as pd
+    raw = path.read_bytes()
+    m = re.search(rb"charset=([\w-]+)", raw[:2000], re.I)
+    enc = m.group(1).decode() if m else "cp949"
+    enc = "cp949" if enc.lower() in ("euc-kr", "euckr", "ks_c_5601-1987") else enc   # cp949 가 euc-kr 을 포함
+    tables = pd.read_html(io.StringIO(raw.decode(enc, errors="replace")), converters={"종목코드": str})
+    if not tables:
+        raise SystemExit(f"{path.name} 를 표로 읽지 못했습니다")
+    return tables[0]
+
+
 def check_kind(corps: list[dict]) -> dict | None:
     files = sorted(RAW.glob("kind_delisted*"))
     if not files:
         print("\n[3] KIND 파일 없음 — KIND(kind.krx.co.kr) > 투자유의사항 > 기타사항 > 상장폐지현황에서 엑셀로 받아"
               f"\n    {RAW / 'kind_delisted.xls'} 로 저장한 뒤 다시 돌리세요 (받은 날짜·조건은 README 에 기록)")
         return None
-    import pandas as pd
     path = files[0]
-    tables = None
-    for enc in ("utf-8", "cp949", "euc-kr"):            # 확장자는 xls 지만 내용은 HTML (인코딩은 받아 봐야 앎)
-        try:
-            tables = pd.read_html(path, encoding=enc)
-            break
-        except (UnicodeDecodeError, ValueError):
-            continue
-    if not tables:
-        raise SystemExit(f"{path.name} 를 표로 읽지 못했습니다")
-    df = tables[0]
+    df = read_kind(path)
     code_col = next((c for c in df.columns if "코드" in str(c)), None)
     listed_codes = {c["stock_code"] for c in corps if c["stock_code"]}
     found = None
