@@ -1,0 +1,97 @@
+"""1-3 수집: 사업보고서 원문에서 '계속기업 관련 중요한 불확실성' 열을 읽어 저장한다 (API 에 없는 열).
+
+    python src/collect/collect_gc_table.py --year 2024            # audit_2024.csv 의 회사 전부 (약 2,600곳, 1시간 안팎)
+    python src/collect/collect_gc_table.py --year 2024 --limit 10
+
+설계
+- 대상: audit_<연도>.csv 에서 그 사업연도 결산 보고서 중 가장 먼저 낸 것 (정정보고서는 미래 정보라 제외)
+- 원문 압축(보고서 하나 약 2~3MB)은 저장하지 않고, 감사의견 표에서 뽑은 줄만 data/processed/gc_table_<연도>.jsonl 에 한 줄씩 쌓는다
+  → 끊겨도 다시 돌리면 이미 뽑은 접수번호는 건너뜀
+- 표에서 당기뿐 아니라 전기·전전기 줄도 함께 저장 (나중에 '전기 계중불' 변수로 씀)
+- 한도·키 오류면 멈춤
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+import time
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from src.collect.check_sources import PROCESSED, get, load_key  # noqa: E402
+from src.extract.gc_table import gc_flag, gc_rows  # noqa: E402
+
+
+def target_reports(year: int):
+    import pandas as pd
+    df = pd.read_csv(PROCESSED / f"audit_{year}.csv", dtype=str).fillna("")
+    cur = df[(df.pos == "당기") & df.stlm_dt.str.startswith(str(year))]
+    return cur.sort_values("rcept_no").groupby("corp_code").first().reset_index()[["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt"]]
+
+
+def main_xml(data: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = max(z.namelist(), key=lambda n: z.getinfo(n).file_size)     # 본문이 가장 큼 (나머지는 감사보고서 첨부)
+        raw = z.read(name)
+    m = re.search(rb'encoding="([\w-]+)"', raw[:200])
+    enc = m.group(1).decode() if m else "utf-8"
+    return raw.decode("cp949" if enc.lower() in ("euc-kr", "euckr") else enc, errors="replace")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--year", type=int, required=True)
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--sleep", type=float, default=0.15)
+    a = ap.parse_args(argv)
+    key = load_key()
+    todo = target_reports(a.year)
+    out = PROCESSED / f"gc_table_{a.year}.jsonl"
+    done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
+    todo = todo[~todo.rcept_no.isin(done)]
+    if a.limit:
+        todo = todo.head(a.limit)
+    print(f"{a.year}: 원문을 받을 보고서 {len(todo):,}개 (이미 뽑은 것 {len(done):,}개 건너뜀)")
+    stat, t0 = Counter(), time.time()
+    with open(out, "a", encoding="utf-8") as f:
+        for i, r in enumerate(todo.itertuples(), 1):
+            try:
+                data = get("document.xml", {"rcept_no": r.rcept_no}, key)
+            except RuntimeError as e:
+                stat["호출 실패"] += 1
+                print(f"  {r.corp_name}: {e}")
+                continue
+            if not zipfile.is_zipfile(io.BytesIO(data)):
+                msg = data[:300].decode("utf-8", "replace")
+                st = re.search(r'"status"\s*:\s*"(\d+)"|<status>(\d+)</status>', msg)
+                code = next((g for g in (st.groups() if st else ()) if g), "")
+                if code in ("020", "010", "011", "012", "901"):
+                    print(f"\n중단: 상태 {code} — 한도 또는 키 문제. 다시 돌리면 이어서 받음")
+                    break
+                stat[f"오류 {code or '?'}"] += 1
+                continue
+            rows = gc_rows(main_xml(data))
+            for x in rows:
+                x["flag"] = gc_flag(x["gc"])
+            cur = [x for x in rows if x["pos"] == "당기" and x["kind"].startswith("감사")]
+            stat["표 없음" if not rows else f"당기 별도 {cur[0]['flag'] if cur else '줄 없음'}"] += 1
+            f.write(json.dumps({"corp_code": r.corp_code, "corp_name": r.corp_name, "stock_code": r.stock_code,
+                                "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows}, ensure_ascii=False) + "\n")
+            f.flush()
+            time.sleep(a.sleep)
+            if i % 100 == 0:
+                print(f"  {i:,}/{len(todo):,} · {(time.time() - t0) / 60:.1f}분 · {dict(stat)}", flush=True)
+    print(f"\n결과: {dict(stat)}\n저장: {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
