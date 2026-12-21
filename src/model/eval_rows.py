@@ -1,0 +1,256 @@
+"""P0 (ROADMAP v2): 평가행 표 — 한 행 = 회사 × 평가 시점 t. 계중불은 정해진 순서로 한 번만 판정하고, 사건(Y)은 열로 나눈다.
+
+    python src/model/eval_rows.py --year 2024     # 표 출력 + data/processed/eval_rows_2024.csv
+
+정의 (ROADMAP v2 2절 '결정 사항')
+- 평가일 eval_date = t년 사업보고서 **최초** 접수일 (정정보고서는 미래 정보라 쓰지 않음)
+- 모집단 = 최초 보고서의 당기 별도(또는 단일) 감사의견이 적정. 제외 표시: 스팩 · 리츠 · 금융업 (행은 남기고 열로 표시)
+- 계중불 판정 순서: ③ 감사보고서 첨부 문장 → ② 회사가 적은 칸(사람 확인 포함) → ① API 강조사항.
+  어디서 정했는지를 gc_source 열에 남긴다. 회사 칸이 각주만 가리키고('?') 감사보고서 첨부도 없으면 '미확인' (미기재와 분리)
+- 사건 Y (창 = 평가일 다음 날부터 12개월)
+  y_opinion          t+1 최초 보고서의 당기 별도 감사의견이 비적정
+  y_delist_confirmed 창 안에 부실 사유로 상장폐지 확정 (KIND)
+  y_delist_event     창 안에 거래소 공시 '폐지 사유 발생'(좁게, 1-5 정의)
+  y_any              셋 중 하나라도 1
+  자료가 창 끝까지 없으면 0 이 아니라 빈 값(관찰 중) — censored 열로 표시
+- milestone1.py(1단계 재현, 달력 연도 기준)는 그대로 둔다. 이 파일은 2단계 이후의 기본 정의
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from src.collect.check_sources import PROCESSED, RAW, read_kind  # noqa: E402
+from src.extract.gc_table import current_row, gc_flag  # noqa: E402
+from src.model.compare_sources import audit_source  # noqa: E402
+from src.model.milestone1 import ADEQ, EVENT_NARROW, NEG_EVENT, NOT_DISTRESS, first_report  # noqa: E402
+
+NAN = float("nan")
+
+
+# ---------- 판정 규칙 (데이터 없이 테스트할 수 있게 순수 함수로) ----------
+
+def decide_gc(audit_sep: str, table: str, api: bool) -> tuple[str, str]:
+    """계중불 (예 / 아니오 / 미확인)과 근거 출처.
+    왜 이 순서인가: 2-3 에서 회사 칸은 '아니오'인데 감사보고서엔 계중불 문장이 있는 회사가 나왔다 (회사가 옮겨 적다 틀림).
+    감사인이 직접 쓴 문장이 1순위, 회사 칸이 2순위. API 강조사항은 새 양식에서 계중불을 거의 안 담아서(1-3: 19곳) 마지막.
+    회사 칸이 '?'(각주만 가리킴)인데 첨부도 없으면 API 의 '없음'을 믿지 않는다 — 2-1 에서 확인된 '?' 8곳이 모두 계중불이었음."""
+    if audit_sep in ("예", "아니오"):
+        return audit_sep, "감사보고서"
+    if table in ("예", "예(확인)"):
+        return "예", "회사 칸"
+    if table == "아니오":
+        return "아니오", "회사 칸"
+    if api:
+        return "예", "API 강조사항"
+    if table == "?":
+        return "미확인", "근거 없음"
+    return "아니오", "API 강조사항"      # 열 없는 예전 양식·미수집: 계중불은 강조사항에 적혔던 시기
+
+
+# 한국표준산업분류: 64 금융업 · 65 보험 및 연금업 · 66 금융 및 보험 관련 서비스업
+FINANCE = re.compile(r"^6[456]")
+HOLDING = re.compile(r"^64992")     # 지주회사 — 비금융 지주회사도 여기 들어갈 수 있어 따로 센다 (가정: 코드 체계는 KSIC 10차)
+
+
+def is_financial(induty_code) -> float:
+    """1.0 / 0.0, 업종코드가 없으면 NaN (모르는 것을 '금융 아님'으로 두지 않는다)."""
+    if not isinstance(induty_code, str) or not induty_code.strip():
+        return NAN
+    return float(bool(FINANCE.match(induty_code.strip())))
+
+
+def covered(ranges: list[tuple[date, date]], start: date, end: date) -> bool:
+    """[start, end] 가 받은 자료 기간들의 합으로 빈틈없이 덮이는가 (거래소 공시는 기간별로 나눠 받음)."""
+    cur = start
+    for s, e in sorted(ranges):
+        if s > cur:
+            break
+        if e >= cur:
+            cur = e + timedelta(days=1)
+        if cur > end:
+            return True
+    return cur > end
+
+
+def any_of(*ys: float) -> float:
+    """하나라도 1 이면 1, 아니고 하나라도 모름(NaN)이면 NaN, 모두 0 이면 0."""
+    if any(y == 1 for y in ys):
+        return 1.0
+    if any(pd.isna(y) for y in ys):
+        return NAN
+    return 0.0
+
+
+# ---------- 자료 읽기 ----------
+
+def table_flags(year: int) -> dict[str, str]:
+    """회사 칸 판정. v3 → v2 순서로 가장 최근 수집본을 쓴다 (milestone1 은 v2 고정이라 따로 둠)."""
+    for name in (f"gc_table_{year}_v3.jsonl", f"gc_table_{year}_v2.jsonl", f"gc_table_{year}.jsonl"):
+        p = PROCESSED / name
+        if p.exists():
+            break
+    else:
+        return {}
+    out = {}
+    for l in p.read_text(encoding="utf-8").splitlines():
+        if l.strip():
+            d = json.loads(l)
+            cur = current_row(d["rows"])
+            out[d["corp_code"]] = gc_flag(cur["gc"]) if cur else ("열 없는 양식" if not d["rows"] else "줄 없음")
+    return out
+
+
+def exchange_events() -> tuple[pd.Series, list[tuple[date, date]]]:
+    """받아 둔 거래소 공시 파일 전부 → 회사별 '폐지 사유 발생(좁게)' 날짜들과, 받은 기간 목록."""
+    ranges, frames = [], []
+    for p in PROCESSED.glob("exchange_*_*.csv"):
+        m = re.match(r"exchange_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.csv", p.name)
+        if not m:
+            continue
+        ranges.append((date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))))
+        frames.append(pd.read_csv(p, dtype=str).fillna(""))
+    if not frames:
+        return pd.Series(dtype=object), ranges
+    df = pd.concat(frames).drop_duplicates("rcept_no")
+    t = df.report_nm.str.replace(r"\s+", " ", regex=True)
+    df = df[t.str.contains(EVENT_NARROW) & ~t.str.contains(NEG_EVENT)]
+    df["d"] = pd.to_datetime(df.rcept_dt).dt.date
+    return df.groupby("corp_code").d.apply(sorted), ranges
+
+
+def build(year: int) -> tuple[pd.DataFrame, dict]:
+    miss = {}
+    a = first_report(year)
+    a = a[a.opinion.str.match(ADEQ)].copy()
+    a["eval_date"] = pd.to_datetime(a.rcept_no.str[:8]).dt.date
+    a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
+
+    # 제외 표시
+    a["spac"] = a.corp_name.str.contains("기업인수목적|스팩")
+    a["reit"] = a.corp_name.str.contains("리츠|부동산투자회사|위탁관리")
+    a["dec"] = a.stlm_dt.str.endswith("12-31")
+    cp = PROCESSED / "company.csv"
+    comp = pd.read_csv(cp, dtype=str).set_index("corp_code") if cp.exists() else pd.DataFrame(columns=["induty_code"])
+    a["induty_code"] = a.corp_code.map(comp.induty_code)
+    a["financial"] = a.induty_code.map(is_financial)
+    a["holding"] = a.induty_code.fillna("").str.match(HOLDING)
+    miss["업종코드 없음"] = int(a.financial.isna().sum())
+    a["excluded"] = a.spac | a.reit | a.financial.eq(1.0)
+
+    # 계중불: 세 근거 → 하나의 판정
+    a["gc_api"] = a.emphs.str.replace(r"\s+", "", regex=True).str.contains("계속기업")
+    tbl = table_flags(year)
+    a["gc_table"] = a.corp_code.map(tbl).fillna("미수집")
+    rv = ROOT / "reports" / f"gc_review_{year}.csv"
+    if rv.exists():                                    # '?' 칸을 사람이 감사보고서로 확인한 결과
+        review = pd.read_csv(rv, dtype=str).set_index("corp_name").decision
+        hit = a.gc_table.eq("?") & a.corp_name.isin(review.index)
+        a.loc[hit, "gc_table"] = a.loc[hit, "corp_name"].map(review).replace({"예": "예(확인)"})
+    au = audit_source(year) if tbl else pd.DataFrame(columns=["audit_sep"])
+    a["gc_audit"] = a.corp_code.map(au.audit_sep).fillna("미수집")
+    dec = [decide_gc(s, t, g) for s, t, g in zip(a.gc_audit, a.gc_table, a.gc_api)]
+    a["gc"] = [d[0] for d in dec]
+    a["gc_source"] = [d[1] for d in dec]
+    other = a.gc_table.isin(["예", "예(확인)"]) | a.gc_api
+    a["gc_conflict"] = a.gc_audit.isin(["예", "아니오"]) & (a.gc_audit.eq("예") != other)   # 감사보고서와 회사 칸·API 가 다름
+    miss["회사 칸 미수집"] = int(a.gc_table.eq("미수집").sum())
+    miss["감사보고서 첨부 없음·미수집"] = int((~a.gc_audit.isin(["예", "아니오"])).sum())
+
+    # Y1: t+1 최초 보고서 감사의견
+    nxt = PROCESSED / f"audit_{year + 1}.csv"
+    if nxt.exists():
+        b = first_report(year + 1).set_index("corp_code")
+        op = a.corp_code.map(b.opinion).fillna("")
+        a["op_next"] = op
+        a["y_opinion"] = [NAN if o == "" else float(not ADEQ.match(o)) for o in op]
+    else:
+        a["op_next"], a["y_opinion"] = "", NAN
+    miss["t+1 감사의견 없음"] = int(a.y_opinion.isna().sum())
+
+    # Y2: 부실 폐지 확정 (KIND). KIND 파일의 마지막 폐지일을 '자료 끝'으로 본다 (가정: 받은 날 직전까지 빠짐없음)
+    k = read_kind(RAW / "kind_delisted.xls")
+    k["code"] = k["종목코드"].astype(str).str.strip().str.zfill(6)
+    k["d"] = pd.to_datetime(k["폐지일자"]).dt.date
+    kind_end = max(k.d)
+    k = k.sort_values("d").drop_duplicates("code", keep="last").set_index("code")
+    dl_d = a.stock_code.map(k.d)
+    why = a.stock_code.map(k["폐지사유"]).fillna("")
+    distress = ~why.str.contains(NOT_DISTRESS)
+    in_win = [isinstance(d, date) and s < d <= e for d, s, e in zip(dl_d, a.eval_date, a.eval_end)]
+    a["delist_date"], a["delist_why"] = dl_d, why
+    a["y_delist_confirmed"] = [float(w and ds) if e <= kind_end else (1.0 if w and ds else NAN)
+                               for w, ds, e in zip(in_win, distress, a.eval_end)]
+    a["nondistress_delist"] = [w and not ds for w, ds in zip(in_win, distress)]
+
+    # Y3: 폐지 사유 발생 (거래소 공시, 좁게)
+    ev, ranges = exchange_events()
+    ys = []
+    for c, s, e in zip(a.corp_code, a.eval_date, a.eval_end):
+        hit = any(s < d <= e for d in ev.get(c, []))
+        ys.append(1.0 if hit else (0.0 if covered(ranges, s, e) else NAN))
+    a["y_delist_event"] = ys
+    miss["거래소 공시 기간 부족(관찰 중)"] = int(pd.isna(a.y_delist_event).sum())
+
+    a["y_any"] = [any_of(*t) for t in zip(a.y_opinion, a.y_delist_confirmed, a.y_delist_event)]
+    a["y_confirmed"] = [any_of(*t) for t in zip(a.y_opinion, a.y_delist_confirmed)]   # 1단계의 '확정만' 정의에 해당
+    a["censored"] = a.y_any.isna()
+    return a, miss
+
+
+def pair(s: pd.DataFrame, y: str, gc_set: tuple[str, ...]) -> str:
+    """같은 행·같은 정의의 두 숫자를 한 줄에 (비율을 다른 정의와 섞어 쓰지 않으려고)."""
+    obs = s[s[y].notna()]
+    g, n = obs[obs.gc.isin(gc_set)], obs[~obs.gc.isin(gc_set)]
+    r = lambda x: f"{int(x[y].sum())}/{len(x)} ({x[y].mean():.1%})" if len(x) else "0/0"
+    return f"계중불 {r(g):<18} | 미기재 {r(n):<20} | 관찰 중 제외 {len(s) - len(obs)}"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--year", type=int, default=2024)
+    a_ = ap.parse_args(argv)
+    a, miss = build(a_.year)
+    s = a[~a.excluded]
+    print(f"{a_.year} 별도 적정 {len(a):,}곳 → 제외 스팩 {int(a.spac.sum())} · 리츠 {int(a.reit.sum())} · 금융업 {int(a.financial.eq(1).sum())}"
+          f" (그중 지주회사 코드 {int((a.holding & a.financial.eq(1)).sum())}) → 표본 {len(s):,}곳")
+    print("빠진 것:", miss)
+    print(f"\n계중불 판정 (표본): {s.gc.value_counts().to_dict()}")
+    print(pd.crosstab(s.gc_source, s.gc).to_string())
+    cf = s[s.gc_conflict]
+    print(f"감사보고서와 회사 칸·API 가 다른 곳 {len(cf)}: {[(r.corp_name, r.gc_audit, r.gc_table) for r in cf.itertuples()][:30]}")
+    print(f"미확인: {s[s.gc == '미확인'].corp_name.tolist()}")
+    print(f"창 안의 비부실 폐지(부실로 세지 않음): {int(s.nondistress_delist.sum())}곳")
+
+    print("\n■ 2×2 (같은 줄의 두 숫자만 한 쌍으로 쓸 것)")
+    for yname, y in (("확정만 (비적정 or 부실 폐지)", "y_confirmed"), ("+ 폐지 사유 발생(좁게)", "y_any")):
+        print(f"  {yname}")
+        print(f"    미확인 빼고      {pair(s[s.gc != '미확인'], y, ('예',))}")
+        print(f"    미확인 = 계중불  {pair(s, y, ('예', '미확인'))}")
+        print(f"    미확인 = 미기재  {pair(s, y, ('예',))}")
+    for c in ("y_opinion", "y_delist_confirmed", "y_delist_event"):
+        print(f"  {c}: 1 = {int((s[c] == 1).sum())} · 0 = {int((s[c] == 0).sum())} · 관찰 중 {int(s[c].isna().sum())}")
+
+    cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_end",
+            "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
+            "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
+            "op_next", "delist_date", "delist_why", "nondistress_delist",
+            "y_opinion", "y_delist_confirmed", "y_delist_event", "y_confirmed", "y_any", "censored"]
+    out = PROCESSED / f"eval_rows_{a_.year}.csv"
+    a[cols].to_csv(out, index=False, encoding="utf-8-sig")
+    print(f"\n저장: {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
