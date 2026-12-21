@@ -38,3 +38,29 @@ def test_build_and_balance_gate(tmp_path, monkeypatch):
     assert q.gate.to_dict() == {"A": "통과", "B": "대차 불일치", "C": "총계 결측"}
     fr = fs_report.account_freq(df)
     assert fr[fr.account_id == "ifrs-full_Assets"].companies.item() == 3
+
+
+def test_panel_rules(tmp_path, monkeypatch):
+    from src.panel import build_panel
+    proc = tmp_path
+    monkeypatch.setattr(build_panel, "PROCESSED", proc)
+    rows = [  # corp, sj, id, name, ord, cur
+        ("A", "BS", "ifrs-full_ShorttermBorrowings", "단기차입금", "1", 100.0),
+        ("A", "BS", "ifrs-full_ShorttermBorrowings", "단기차입금(하위)", "2", 40.0),        # 같은 id 하위 줄 → 안 셈
+        ("A", "BS", "ifrs-full_TradeAndOtherCurrentReceivables", "매출채권및기타채권", "3", 50.0),
+        ("A", "BS", "ifrs-full_CurrentTradeReceivables", "매출채권", "4", 30.0),          # first → 묶음 하나만
+        ("A", "IS", "dart_OperatingIncomeLoss", "영업이익", "1", -5.0),
+        ("A", "CIS", "dart_OperatingIncomeLoss", "영업이익", "1", 999.0),                 # IS 가 있으면 CIS 무시
+        ("B", "BS", "ifrs-full_Assets", "자산총계", "1", 10.0),                            # 차입 이름 없음 → 무차입 0
+        ("B", "CIS", "dart_OperatingIncomeLoss", "영업이익", "1", 7.0),
+        ("C", "BS", "-표준계정코드 미사용-", "사채및차입금", "1", 80.0),                    # 이름만 있음 → 미확인
+        ("D", "BS", "-표준계정코드 미사용-", "전환사채", "1", 80.0),                       # 전환사채는 차입 이름으로 안 봄
+    ]
+    pd.DataFrame([{"corp_code": c, "year": 2024, "rcept_no": "20250320000001", "sj_div": s, "account_id": i, "account_nm": n,
+                   "ord": o, "cur": v, "prev": float("nan")} for c, s, i, n, o, v in rows]).to_csv(proc / "fs_staging_2024.csv", index=False)
+    p = build_panel.build(2024).set_index("corp_code")
+    assert p.loc["A", "st_borrowings_cur"] == 100 and p.loc["A", "total_borrowings_cur"] == 100
+    assert p.loc["A", "receivables_cur"] == 50 and p.loc["A", "operating_income_cur"] == -5
+    assert p.loc["B", "operating_income_cur"] == 7 and p.loc["B", "borrow_status"] == "무차입" and p.loc["B", "total_borrowings_cur"] == 0
+    assert p.loc["C", "borrow_status"] == "미확인" and math.isnan(p.loc["C", "total_borrowings_cur"])
+    assert p.loc["D", "borrow_status"] == "무차입"

@@ -356,3 +356,11 @@ python src/panel/fs_report.py --year 2024
 - 낮음 — **차입금·사채**: 단기차입금 48.6% · 유동성장기부채 21.5% · 장기차입금(ifrs) 6.5% → dart_LongTermBorrowingsGross 를 더하면 41.9% · 사채 2.0%. 차입금·사채 이름의 줄이 있는 회사는 81%
   - 이유: 차입이 없는 회사도 있지만, 회사마다 다른 id(NoncurrentPortionOfNoncurrentLoansReceived, CurrentLoansReceivedAndCurrentPortion…, dart_CurrentPortionOfBonds, 표준계정코드 미사용 등)와 '사채및차입금' 같은 묶음 표시를 씀
 - 전환사채: dart_CurrentPortionOfConvertibleBonds 469곳 · dart_ConvertibleBonds 295곳 (이름 기준 27.9%). 신주인수권부사채 · 교환사채 id 도 따로 있음
+
+### P1 패널 v1 — 매핑표 v1 적용 (2026-12-22)
+
+결정 3가지(원택 님, 추천대로): ① 총차입금 = 차입금 ID 목록 합, 차입금 줄이 있는데 ID 로 못 잡으면 '미확인'(0 으로 채우지 않음) ② 전환·신주인수권·교환사채는 따로 묶음(B 변수) ③ 정정본 숫자는 `fs_amended` 로 표시하고 나중에 민감도 확인
+- `src/panel/account_map_v1.csv`(표준계정 34개) · `src/panel/build_panel.py` → `data/processed/panel_<연도>.csv`
+- 2024 당기 출현율: 자산·부채·자본 ≈100% · 매출 95.4% · 영업이익 97.0% · 영업현금흐름 99.4% · 이자지급 86.9% · 단기차입금 50.4% · 장기차입금 44.1% · 사채 8.0% · 전환사채 등(유동 16.9% · 비유동 10.0%) · 총차입금 91.5%
+- 차입 상태 2024: ID 로 잡음 1,678 · 무차입 645 · **미확인 217** / 2023: 1,620 · 579 · 204
+- 남은 확인: 미확인 20곳 표본, 차입금 이중 계산(액면 대 순액, 묶음 표시) 표본 점검

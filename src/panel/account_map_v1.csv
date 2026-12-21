@@ -1,0 +1,35 @@
+std,group,sj,rule,account_ids,note
+cash,유동성,BS,sum,ifrs-full_CashAndCashEquivalents,
+st_deposits,유동성,BS,sum,ifrs-full_ShorttermDepositsNotClassifiedAsCashEquivalents,없으면 0 아님(미표시)
+receivables,운전자본,BS,first,ifrs-full_TradeAndOtherCurrentReceivables|dart_ShortTermTradeReceivable|ifrs-full_CurrentTradeReceivables,묶음 표시 허용(결정 4) · 겹치지 않게 앞에서부터 하나만
+inventories,운전자본,BS,sum,ifrs-full_Inventories,
+current_assets,유동성,BS,sum,ifrs-full_CurrentAssets,
+ppe,자산구성,BS,sum,ifrs-full_PropertyPlantAndEquipment,
+intangibles,자산구성,BS,sum,ifrs-full_IntangibleAssetsOtherThanGoodwill,
+noncurrent_assets,자산구성,BS,sum,ifrs-full_NoncurrentAssets,
+assets,총계,BS,sum,ifrs-full_Assets,품질 관문
+payables,운전자본,BS,first,ifrs-full_TradeAndOtherCurrentPayables|dart_ShortTermTradePayables|ifrs-full_TradeAndOtherCurrentPayablesToTradeSuppliers,묶음 표시 허용(결정 4)
+st_borrowings,차입,BS,sum,ifrs-full_ShorttermBorrowings|ifrs-full_CurrentLoansReceivedAndCurrentPortionOfNoncurrentLoansReceived,
+current_ltd,차입,BS,sum,ifrs-full_CurrentPortionOfLongtermBorrowings|dart_CurrentPortionOfBonds|ifrs-full_CurrentBondsIssuedAndCurrentPortionOfNoncurrentBondsIssued,유동성장기차입금 + 유동성사채
+lt_borrowings,차입,BS,sum,ifrs-full_LongtermBorrowings|dart_LongTermBorrowingsGross|ifrs-full_NoncurrentPortionOfNoncurrentLoansReceived|ifrs-full_NoncurrentPortionOfOtherNoncurrentBorrowings,
+bonds,차입,BS,sum,ifrs-full_BondsIssued|ifrs-full_NoncurrentPortionOfNoncurrentBondsIssued|dart_BondsIssuedNominalValue,액면(Nominal)과 순액(BondsIssued)이 섞임 — v1 한계
+lease_liabilities,차입외,BS,sum,ifrs-full_CurrentLeaseLiabilities|ifrs-full_NoncurrentLeaseLiabilities|ifrs-full_LeaseLiabilities|dart_CurentPortionOfFinanceLeaseLiabilities,총차입금에 넣지 않음(결정 3)
+current_liabilities,유동성,BS,sum,ifrs-full_CurrentLiabilities,
+noncurrent_liabilities,자산구성,BS,sum,ifrs-full_NoncurrentLiabilities,
+liabilities,총계,BS,sum,ifrs-full_Liabilities,품질 관문
+issued_capital,자본,BS,sum,ifrs-full_IssuedCapital,자본잠식률
+retained_earnings,자본,BS,sum,ifrs-full_RetainedEarnings,
+equity,총계,BS,sum,ifrs-full_Equity,품질 관문
+equity_linked_current,회계사변수,BS,sum,dart_CurrentPortionOfConvertibleBonds|dart_CurrentPortionOfBondWithWarrant|dart_CurrentPortionOfExchangeableBond,B 변수 — 주식연계사채(전환·신주인수권부·교환) 유동분 (결정 2 · P1 결정 2)
+equity_linked_noncurrent,회계사변수,BS,sum,dart_ConvertibleBonds|dart_BondWithWarrant|dart_ExchangeableBonds,B 변수
+revenue,수익성,IS|CIS,sum,ifrs-full_Revenue,손익은 IS 가 있으면 IS · 없으면 CIS
+cost_of_sales,수익성,IS|CIS,sum,ifrs-full_CostOfSales,성격별 표시 회사는 없음
+sga,수익성,IS|CIS,sum,dart_TotalSellingGeneralAdministrativeExpenses,
+operating_income,수익성,IS|CIS,sum,dart_OperatingIncomeLoss,
+finance_costs,수익성,IS|CIS,sum,ifrs-full_FinanceCosts,이자 대용(이자의 지급이 없을 때)
+pretax_income,수익성,IS|CIS,sum,ifrs-full_ProfitLossBeforeTax,
+net_income,수익성,IS|CIS,sum,ifrs-full_ProfitLoss,
+cfo,현금흐름,CF,sum,ifrs-full_CashFlowsFromUsedInOperatingActivities,
+cfi,현금흐름,CF,sum,ifrs-full_CashFlowsFromUsedInInvestingActivities,
+cff,현금흐름,CF,sum,ifrs-full_CashFlowsFromUsedInFinancingActivities,
+interest_paid,현금흐름,CF,sum,ifrs-full_InterestPaidClassifiedAsOperatingActivities|ifrs-full_InterestPaidClassifiedAsFinancingActivities,이자보상 분모 1순위(결정 1) · 영업·재무 합산
