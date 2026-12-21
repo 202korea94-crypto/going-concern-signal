@@ -141,3 +141,27 @@ def test_eval_date_moves_to_original_filing(fake):
     assert r.loc["B", "eval_date"] == date(2025, 3, 10) and r.loc["B", "eval_from"] == "원본(공시검색)"
     assert r.loc["B", "eval_end"] == date(2026, 3, 10) and bool(r.loc["B", "doc_from_amend"])
     assert r.loc["A", "eval_from"] == "API" and miss["원본 접수번호 못 찾음"] == 4
+
+
+def test_original_document_overrides_amended_judgment_and_next_opinion(fake):
+    # B: 평가일을 원본으로 옮긴 회사 → 원본 문서엔 계중불 문장이 있음
+    pd.DataFrame({"corp_code": ["B"], "orig_rcept_no": ["20250310000001"]}).to_csv(fake / "filings_2024.csv", index=False)
+    gc = "…계속기업으로서의 존속능력에 유의적 의문을 제기할 만한 중요한 불확실성이 존재함을 나타냅니다."
+    with open(fake / "gc_table_2024_orig.jsonl", "w", encoding="utf-8") as f:
+        f.write(json.dumps({"corp_code": "B", "rcept_no": "20250310000001", "rows": [{"pos": "당기", "kind": "감사보고서", "gc": "-", "opinion": "적정"}],
+                            "audits": [{"kind": "별도", "sentences": [gc]}]}, ensure_ascii=False) + "\n")
+    # 2025: A 는 API 가 재감사 후 정정본(의견거절 → ?)을 줬다고 치고, 원본 문서 의견은 '한정' / C 는 API 의견 빈칸 → 원본 문서 '적정'
+    pd.DataFrame({"corp_code": ["A", "C"], "orig_rcept_no": ["20260301000001", "20260320000001"]}).to_csv(fake / "filings_2025.csv", index=False)
+    au = pd.read_csv(fake / "audit_2025.csv", dtype=str)
+    au.loc[au.corp_code == "C", "opinion"] = ""
+    au.to_csv(fake / "audit_2025.csv", index=False)
+    with open(fake / "gc_table_2025_orig.jsonl", "w", encoding="utf-8") as f:
+        for c, rno, op in (("A", "20260301000001", "한정"), ("C", "20260320000001", "적정")):
+            f.write(json.dumps({"corp_code": c, "rcept_no": rno, "rows": [{"pos": "당기", "kind": "감사보고서", "gc": "-", "opinion": op}],
+                                "audits": []}, ensure_ascii=False) + "\n")
+    a, miss = eval_rows.build(2024)
+    r = a.set_index("corp_code")
+    assert (r.loc["B", "gc"], r.loc["B", "gc_source"], bool(r.loc["B", "doc_from_amend"])) == ("예", "감사보고서", False)
+    assert (r.loc["A", "op_next"], r.loc["A", "op_from"], r.loc["A", "y_opinion"]) == ("한정", "원본 문서", 1.0)
+    assert (r.loc["C", "op_next"], r.loc["C", "op_from"], r.loc["C", "y_opinion"]) == ("적정", "원본 문서", 0.0)
+    assert miss["문서가 아직 정정본"] == 0

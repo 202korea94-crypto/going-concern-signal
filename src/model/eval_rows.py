@@ -117,6 +117,25 @@ def table_flags(year: int) -> dict[str, str]:
     return out
 
 
+def original_docs(year: int) -> pd.DataFrame:
+    """P0 보완 2: 원본 보고서 문서에서 다시 읽은 회사 칸 · 감사보고서 판정 · 당기 별도 감사의견 (collect_gc_table --original)."""
+    from src.extract.gc_table import is_gc_sentence
+    p = PROCESSED / f"gc_table_{year}_orig.jsonl"
+    rows = []
+    if p.exists():
+        for l in p.read_text(encoding="utf-8").splitlines():
+            if not l.strip():
+                continue
+            d = json.loads(l)
+            cur = current_row(d["rows"])
+            sep = [x for x in d.get("audits", []) if x["kind"] == "별도"]
+            rows.append({"corp_code": d["corp_code"], "rcept_no": d["rcept_no"],
+                         "table": gc_flag(cur["gc"]) if cur else ("열 없는 양식" if not d["rows"] else "줄 없음"),
+                         "audit": "첨부 없음" if not sep else ("예" if any(is_gc_sentence(t) for x in sep for t in x.get("sentences", [])) else "아니오"),
+                         "opinion": (cur or {}).get("opinion", "")})
+    return pd.DataFrame(rows, columns=["corp_code", "rcept_no", "table", "audit", "opinion"]).drop_duplicates("corp_code").set_index("corp_code")
+
+
 def exchange_events() -> tuple[pd.Series, list[tuple[date, date]]]:
     """받아 둔 거래소 공시 파일 전부 → 회사별 '폐지 사유 발생(좁게)' 날짜들과, 받은 기간 목록."""
     ranges, frames = [], []
@@ -180,6 +199,13 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
         a.loc[hit, "gc_table"] = a.loc[hit, "corp_name"].map(review).replace({"예": "예(확인)"})
     au = audit_source(year) if tbl else pd.DataFrame(columns=["audit_sep"])
     a["gc_audit"] = a.corp_code.map(au.audit_sep).fillna("미수집")
+    od = original_docs(year)                           # 원본 문서로 다시 읽은 곳은 그 판정을 쓴다
+    has = a.corp_code.isin(od.index) & a.doc_from_amend
+    if has.any():
+        a.loc[has, "gc_table"] = a.loc[has, "corp_code"].map(od.table)
+        a.loc[has, "gc_audit"] = a.loc[has, "corp_code"].map(od.audit)
+        a.loc[has, "doc_from_amend"] = False
+    miss["문서가 아직 정정본"] = int(a.doc_from_amend.sum())
     dec = [decide_gc(s, t, g) for s, t, g in zip(a.gc_audit, a.gc_table, a.gc_api)]
     a["gc"] = [d[0] for d in dec]
     a["gc_source"] = [d[1] for d in dec]
@@ -193,10 +219,22 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     if nxt.exists():
         b = first_report(year + 1).set_index("corp_code")
         op = a.corp_code.map(b.opinion).fillna("")
+        # t+1 도 '최초' 공시 의견: API 가 정정본(재감사 후 적정 등)을 줬거나 의견 칸이 비었으면 원본 문서 표의 의견으로 (P0 보완 2)
+        a["op_from"] = "API"
+        fp = PROCESSED / f"filings_{year + 1}.csv"
+        if fp.exists():
+            f = pd.read_csv(fp, dtype=str).dropna(subset=["orig_rcept_no"]).set_index("corp_code")
+            amended = a.corp_code.map(f.orig_rcept_no).ne(a.corp_code.map(b.rcept_no)) & a.corp_code.isin(b.index) & a.corp_code.isin(f.index)
+            od2 = original_docs(year + 1)
+            use = a.corp_code.isin(od2.index) & (amended | op.eq(""))
+            op = op.where(~use, a.corp_code.map(od2.opinion).fillna(""))
+            a.loc[use, "op_from"] = "원본 문서"
+            a.loc[amended & ~use, "op_from"] = "API(정정본)"
+            miss["t+1 의견이 정정본 그대로"] = int((amended & ~use).sum())
         a["op_next"] = op
         a["y_opinion"] = [NAN if o == "" else float(not ADEQ.match(o)) for o in op]
     else:
-        a["op_next"], a["y_opinion"] = "", NAN
+        a["op_next"], a["op_from"], a["y_opinion"] = "", "", NAN
     miss["t+1 감사의견 없음"] = int(a.y_opinion.isna().sum())
 
     # Y2: 부실 폐지 확정 (KIND). KIND 파일의 마지막 폐지일을 '자료 끝'으로 본다 (가정: 받은 날 직전까지 빠짐없음)
@@ -265,7 +303,7 @@ def main(argv=None) -> int:
     cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_from", "doc_from_amend", "eval_end",
             "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
             "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
-            "op_next", "delist_date", "delist_why", "nondistress_delist",
+            "op_next", "op_from", "delist_date", "delist_why", "nondistress_delist",
             "y_opinion", "y_delist_confirmed", "y_delist_event", "y_confirmed", "y_any", "censored"]
     out = PROCESSED / f"eval_rows_{a_.year}.csv"
     a[cols].to_csv(out, index=False, encoding="utf-8-sig")
