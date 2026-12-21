@@ -122,3 +122,22 @@ def test_missing_exchange_period_means_censored(fake):
     assert math.isnan(r.loc["B", "y_delist_event"]) and bool(r.loc["B", "censored"])
     assert r.loc["C", "y_delist_event"] == 1 and not bool(r.loc["C", "censored"])   # 사건이 이미 보이면 1
     assert miss["거래소 공시 기간 부족(관찰 중)"] == 4
+
+
+def test_original_filing_is_earliest_of_same_period():
+    from src.collect.collect_filings import original_of
+    items = [{"rcept_no": "20250814000001", "rcept_dt": "20250814", "report_nm": "[기재정정]사업보고서 (2024.12)"},
+             {"rcept_no": "20250320000009", "rcept_dt": "20250320", "report_nm": "사업보고서 (2024.12)"},
+             {"rcept_no": "20240320000001", "rcept_dt": "20240320", "report_nm": "사업보고서 (2023.12)"}]
+    o = original_of(items, "2024.12")
+    assert o["orig_rcept_no"] == "20250320000009" and not o["orig_is_amend"] and o["n_versions"] == 2
+    assert original_of(items, "2022.12") is None
+
+
+def test_eval_date_moves_to_original_filing(fake):
+    pd.DataFrame({"corp_code": ["B"], "orig_rcept_no": ["20250310000001"]}).to_csv(fake / "filings_2024.csv", index=False)
+    a, miss = eval_rows.build(2024)
+    r = a.set_index("corp_code")
+    assert r.loc["B", "eval_date"] == date(2025, 3, 10) and r.loc["B", "eval_from"] == "원본(공시검색)"
+    assert r.loc["B", "eval_end"] == date(2026, 3, 10) and bool(r.loc["B", "doc_from_amend"])
+    assert r.loc["A", "eval_from"] == "API" and miss["원본 접수번호 못 찾음"] == 4

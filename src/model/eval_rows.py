@@ -140,6 +140,21 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     a = first_report(year)
     a = a[a.opinion.str.match(ADEQ)].copy()
     a["eval_date"] = pd.to_datetime(a.rcept_no.str[:8]).dt.date
+    # P0 보완: 감사의견 API 가 정정본만 준 회사는 공시검색으로 찾은 원본 접수일을 평가일로 (collect_filings.py)
+    fp = PROCESSED / f"filings_{year}.csv"
+    a["eval_from"] = "API"
+    if fp.exists():
+        f = pd.read_csv(fp, dtype=str).dropna(subset=["orig_rcept_no"]).set_index("corp_code")
+        orig = a.corp_code.map(f.orig_rcept_no)
+        use = orig.notna() & (orig < a.rcept_no)
+        a.loc[use, "eval_date"] = pd.to_datetime(orig[use].str[:8]).dt.date
+        a.loc[use, "eval_from"] = "원본(공시검색)"
+        miss["원본 접수번호 못 찾음"] = int(orig.isna().sum())
+    else:
+        miss["원본 접수번호 못 찾음"] = len(a)
+    # 원문 계중불 칸·감사보고서 문장은 아직 API 접수번호(정정본일 수 있음)의 문서에서 읽은 것 → 표시해 두고 따로 센다
+    a["doc_from_amend"] = a.eval_from.ne("API")
+    miss["평가일을 원본으로 바꾼 곳(문서는 정정본)"] = int(a.doc_from_amend.sum())
     a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
 
     # 제외 표시
@@ -247,7 +262,7 @@ def main(argv=None) -> int:
     for c in ("y_opinion", "y_delist_confirmed", "y_delist_event"):
         print(f"  {c}: 1 = {int((s[c] == 1).sum())} · 0 = {int((s[c] == 0).sum())} · 관찰 중 {int(s[c].isna().sum())}")
 
-    cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_end",
+    cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_from", "doc_from_amend", "eval_end",
             "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
             "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
             "op_next", "delist_date", "delist_why", "nondistress_delist",
