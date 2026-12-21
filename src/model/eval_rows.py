@@ -60,14 +60,20 @@ def decide_gc(audit_sep: str, table: str, api: bool) -> tuple[str, str]:
 
 # 한국표준산업분류: 64 금융업 · 65 보험 및 연금업 · 66 금융 및 보험 관련 서비스업
 FINANCE = re.compile(r"^6[456]")
-HOLDING = re.compile(r"^64992")     # 지주회사 — 비금융 지주회사도 여기 들어갈 수 있어 따로 센다 (가정: 코드 체계는 KSIC 10차)
+HOLDING = re.compile(r"^64992")     # 지주회사 — 자회사 업종과 상관없이 이 코드 (2024: 55곳, 대부분 LG·SK·CJ 같은 비금융 지주)
+# 2026-12-21 원택 님 결정: 지주회사 코드 중 **금융지주만** 금융업으로 뺀다. 2024 의 금융지주 8곳은 이름에 '금융'이 있거나 신한지주
+FIN_HOLDING = re.compile(r"금융|^신한지주$")
 
 
-def is_financial(induty_code) -> float:
-    """1.0 / 0.0, 업종코드가 없으면 NaN (모르는 것을 '금융 아님'으로 두지 않는다)."""
+def is_financial(induty_code, corp_name: str = "") -> float:
+    """1.0 / 0.0, 업종코드가 없으면 NaN (모르는 것을 '금융 아님'으로 두지 않는다).
+    지주회사 코드(64992)는 금융지주일 때만 금융 — 일반 지주회사까지 빼면 금융업 제외의 목적(비율 뜻이 다른 회사 빼기)과 어긋남."""
     if not isinstance(induty_code, str) or not induty_code.strip():
         return NAN
-    return float(bool(FINANCE.match(induty_code.strip())))
+    code = induty_code.strip()
+    if HOLDING.match(code):
+        return float(bool(FIN_HOLDING.search(corp_name or "")))
+    return float(bool(FINANCE.match(code)))
 
 
 def covered(ranges: list[tuple[date, date]], start: date, end: date) -> bool:
@@ -134,6 +140,21 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     a = first_report(year)
     a = a[a.opinion.str.match(ADEQ)].copy()
     a["eval_date"] = pd.to_datetime(a.rcept_no.str[:8]).dt.date
+    # P0 보완: 감사의견 API 가 정정본만 준 회사는 공시검색으로 찾은 원본 접수일을 평가일로 (collect_filings.py)
+    fp = PROCESSED / f"filings_{year}.csv"
+    a["eval_from"] = "API"
+    if fp.exists():
+        f = pd.read_csv(fp, dtype=str).dropna(subset=["orig_rcept_no"]).set_index("corp_code")
+        orig = a.corp_code.map(f.orig_rcept_no)
+        use = orig.notna() & (orig < a.rcept_no)
+        a.loc[use, "eval_date"] = pd.to_datetime(orig[use].str[:8]).dt.date
+        a.loc[use, "eval_from"] = "원본(공시검색)"
+        miss["원본 접수번호 못 찾음"] = int(orig.isna().sum())
+    else:
+        miss["원본 접수번호 못 찾음"] = len(a)
+    # 원문 계중불 칸·감사보고서 문장은 아직 API 접수번호(정정본일 수 있음)의 문서에서 읽은 것 → 표시해 두고 따로 센다
+    a["doc_from_amend"] = a.eval_from.ne("API")
+    miss["평가일을 원본으로 바꾼 곳(문서는 정정본)"] = int(a.doc_from_amend.sum())
     a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
 
     # 제외 표시
@@ -143,7 +164,7 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     cp = PROCESSED / "company.csv"
     comp = pd.read_csv(cp, dtype=str).set_index("corp_code") if cp.exists() else pd.DataFrame(columns=["induty_code"])
     a["induty_code"] = a.corp_code.map(comp.induty_code)
-    a["financial"] = a.induty_code.map(is_financial)
+    a["financial"] = [is_financial(c, n) for c, n in zip(a.induty_code, a.corp_name)]
     a["holding"] = a.induty_code.fillna("").str.match(HOLDING)
     miss["업종코드 없음"] = int(a.financial.isna().sum())
     a["excluded"] = a.spac | a.reit | a.financial.eq(1.0)
@@ -223,7 +244,7 @@ def main(argv=None) -> int:
     a, miss = build(a_.year)
     s = a[~a.excluded]
     print(f"{a_.year} 별도 적정 {len(a):,}곳 → 제외 스팩 {int(a.spac.sum())} · 리츠 {int(a.reit.sum())} · 금융업 {int(a.financial.eq(1).sum())}"
-          f" (그중 지주회사 코드 {int((a.holding & a.financial.eq(1)).sum())}) → 표본 {len(s):,}곳")
+          f" (그중 금융지주 {int((a.holding & a.financial.eq(1)).sum())}, 표본에 남긴 일반 지주회사 {int((a.holding & a.financial.eq(0)).sum())}) → 표본 {len(s):,}곳")
     print("빠진 것:", miss)
     print(f"\n계중불 판정 (표본): {s.gc.value_counts().to_dict()}")
     print(pd.crosstab(s.gc_source, s.gc).to_string())
@@ -241,7 +262,7 @@ def main(argv=None) -> int:
     for c in ("y_opinion", "y_delist_confirmed", "y_delist_event"):
         print(f"  {c}: 1 = {int((s[c] == 1).sum())} · 0 = {int((s[c] == 0).sum())} · 관찰 중 {int(s[c].isna().sum())}")
 
-    cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_end",
+    cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_from", "doc_from_amend", "eval_end",
             "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
             "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
             "op_next", "delist_date", "delist_why", "nondistress_delist",
