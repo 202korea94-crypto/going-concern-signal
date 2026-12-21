@@ -9,6 +9,9 @@
 - 값이 없으면 0 이 아니라 빈 값. **총차입금**(단기 + 유동성장기 + 장기 + 사채, 리스·주식연계사채 제외)만 예외:
   차입 id 가 하나도 없고 재무상태표에 '차입금'·'사채' 이름 줄도 없으면 0 (무차입), 이름 줄이 있으면 빈 값 + borrow_status '미확인'
   — 못 찾은 차입을 0 으로 두면 차입이 많은 회사가 무차입으로 보인다
+- 차입금 이름 보충 (2026-12-22 원택 님 결정): 표준계정코드 미사용 줄 중 이름이 **정확히** NAME_FALLBACK 에 있는 줄은
+  그 항목의 id 값이 없을 때만 채운다 → borrow_status '이름'. 첫 실행에서 미확인 217곳 중 99곳이 이런 줄이었다.
+  '차입금'처럼 나뉘지 않은 이름은 borrowings_unsplit 으로 따로 둔다 (단기·장기 중 어디인지 모름)
 - fs_amended: 재무제표 접수번호가 원본이 아님 (P1 결정 3: 표시하고 민감도 분석)
 """
 
@@ -29,6 +32,14 @@ MAP = Path(__file__).with_name("account_map_v1.csv")
 BORROW = ("st_borrowings", "current_ltd", "lt_borrowings", "bonds")
 BORROW_NAME = r"차입금|사채"
 NOT_BORROW_NAME = r"전환|신주인수권|교환|리스|사채할인|사채할증|상환할증|전환권|조정"
+NO_STD_ID = "미사용"          # '-표준계정코드 미사용-'
+NAME_FALLBACK = {             # 공백 뺀 이름 → 항목
+    "단기차입금": "st_borrowings", "유동차입금": "st_borrowings", "단기사채": "st_borrowings",
+    "유동성장기차입금": "current_ltd", "유동성사채": "current_ltd",
+    "장기차입금": "lt_borrowings", "비유동차입금": "lt_borrowings",
+    "사채": "bonds",
+    "차입금": "borrowings_unsplit",
+}
 
 
 def load_map() -> pd.DataFrame:
@@ -63,11 +74,27 @@ def company_row(g: pd.DataFrame, m: pd.DataFrame) -> dict:
     bs = g[g.sj_div == "BS"]
     names = bs.account_nm.str.replace(" ", "", regex=False)
     has_name = (names.str.contains(BORROW_NAME) & ~names.str.contains(NOT_BORROW_NAME)).any()
+    no_id = bs[bs.account_id.astype(str).str.contains(NO_STD_ID) & names.isin(NAME_FALLBACK)]
+    no_id = no_id.assign(fb_std=names[no_id.index].map(NAME_FALLBACK)).drop_duplicates("fb_std")  # 항목마다 첫 줄
     for col in ("cur", "prev"):
         parts = [out[f"{b}_{col}"] for b in BORROW]
+        by_name = 0
+        out[f"borrowings_unsplit_{col}"] = float("nan")
+        for r in no_id.itertuples():
+            v = pd.to_numeric(getattr(r, col), errors="coerce")
+            if pd.isna(v):
+                continue
+            if r.fb_std == "borrowings_unsplit":
+                if not any(pd.notna(p) for p in parts):      # id 로 잡은 차입이 있으면 묶음은 겹칠 수 있어 안 씀
+                    out[f"borrowings_unsplit_{col}"] = v
+                    by_name += 1
+            elif pd.isna(out[f"{r.fb_std}_{col}"]):
+                out[f"{r.fb_std}_{col}"] = v
+                by_name += 1
+        parts = [out[f"{b}_{col}"] for b in BORROW] + [out[f"borrowings_unsplit_{col}"]]
         if any(pd.notna(p) for p in parts):
             out[f"total_borrowings_{col}"] = sum(p for p in parts if pd.notna(p))
-            status = "id"
+            status = "이름" if by_name else "id"       # 이름 = 한 항목이라도 이름으로 보충
         elif has_name:
             out[f"total_borrowings_{col}"] = float("nan")
             status = "미확인"
