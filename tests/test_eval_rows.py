@@ -35,6 +35,11 @@ def test_financial_by_ksic_and_unknown_stays_unknown():
     assert math.isnan(is_financial("")) and math.isnan(is_financial(None))
 
 
+def test_holding_code_only_financial_holdings_are_financial():
+    assert is_financial("64992", "KB금융") == 1.0 and is_financial("64992", "신한지주") == 1.0
+    assert is_financial("64992", "LG") == 0.0 and is_financial("64992", "세아제강지주") == 0.0
+
+
 def test_covered_needs_no_gap():
     q = [(date(2025, 1, 1), date(2025, 12, 31)), (date(2026, 1, 1), date(2026, 6, 30))]
     assert covered(q, date(2025, 3, 20), date(2026, 3, 20))
