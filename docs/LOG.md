@@ -325,3 +325,19 @@ python src/model/eval_rows.py --year 2024
 - 사건: y_opinion 38 / 2,230 / 관찰 중 50 · y_delist_confirmed 11 / 2,306 / 1 · y_delist_event 38 / 2,249 / 31
 - **미기재인데 부실 42곳 = C유형 양성 후보** (2024 한 해)
 - 남은 빈틈: t+1 의견을 원본에서 못 읽어 정정본 그대로 61곳, t+1 의견 없음 90 (그중 관찰 중 50) — P1 과 함께 표본 확인
+
+## P1. 재무제표 패널 1차 — 수집기 · staging · 품질 관문 (코드, 2026-12-22)
+
+- `src/collect/collect_fs.py --year <연도>`: OpenDART 단일회사 전체 재무제표(`fnlttSinglAcntAll`), 사업보고서, **별도(OFS)**. 응답 원본을 `data/raw/fs/<연도>/` 에 그대로 저장
+  - 확인 전: 이 API 도 정정이 있으면 정정본 숫자를 줄 수 있음 → `fs_report` 가 원본 접수번호(filings)와 비교해 센다
+- `src/panel/staging.py`: 보고서 × 계정 한 줄 표. 금액 칸마다 종류(값 · 대시 · 빈칸 · 형식 오류) — 결측과 실제 0 을 섞지 않음
+- `src/panel/fs_report.py`: account_id 출현 빈도(`reports/fs_account_freq_<연도>.csv`, 표준계정 30~40개 매핑표 v1 의 재료) · 대차 일치 관문 · 정정본 비율 · 선택적 누락(사건 회사 대 비사건 회사의 재무제표 결측률)
+- 테스트 18 통과 (가짜 응답)
+
+**집 PC 에서 돌릴 것**
+```
+python src/collect/collect_fs.py --year 2024
+python src/collect/collect_fs.py --year 2023 --corps-from 2024
+python src/panel/fs_report.py --year 2024
+```
+- 2023 은 회사 목록이 아직 없어(audit_2023 미수집) 2024 목록으로 받음. P2 의 '2023 평가행'에는 2023 감사의견 · 원문 · 공시검색 · 2024 거래소 공시가 더 필요 → P2 준비로 따로
