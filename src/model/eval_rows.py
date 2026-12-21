@@ -175,6 +175,19 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     # 원문 계중불 칸·감사보고서 문장은 아직 API 접수번호(정정본일 수 있음)의 문서에서 읽은 것 → 표시해 두고 따로 센다
     a["doc_from_amend"] = a.eval_from.ne("API")
     miss["평가일을 원본으로 바꾼 곳"] = int(a.doc_from_amend.sum())
+    # 모집단(적정)도 원본 기준: API 의견은 정정본 것이라 '최초 의견거절 → 재감사 후 적정'인 회사가 적정으로 들어온다
+    # (P0 보완 2: DMS · KC코트렐 · 큐에이드 · EDGC 의견거절, DH오토넥스 한정). 원본 문서 표에서 의견을 못 읽으면
+    # 원본에 감사보고서 첨부도 없을 때 '평가일에 의견 확인 안 됨'으로 표시만 한다 (제일엠앤에스: 감사보고서 제출기한 연장)
+    od0 = original_docs(year)
+    moved = a.doc_from_amend & a.corp_code.isin(od0.index)
+    op0 = a.corp_code.map(od0.opinion).fillna("")
+    orig_bad = moved & op0.str.match(OPINION) & ~op0.str.match(ADEQ)
+    miss["원본 의견이 비적정이라 모집단에서 뺀 곳"] = int(orig_bad.sum())
+    a = a[~orig_bad].copy()
+    op0 = op0[a.index]
+    a["opinion_unverified"] = (a.doc_from_amend & a.corp_code.isin(od0.index) & ~op0.str.match(OPINION)
+                               & a.corp_code.map(od0.audit).eq("첨부 없음"))
+    miss["평가일에 감사의견 확인 안 됨(원본에 표·첨부 없음)"] = int(a.opinion_unverified.sum())
     a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
 
     # 제외 표시
@@ -305,7 +318,7 @@ def main(argv=None) -> int:
         print(f"  {c}: 1 = {int((s[c] == 1).sum())} · 0 = {int((s[c] == 0).sum())} · 관찰 중 {int(s[c].isna().sum())}")
 
     cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_from", "doc_from_amend", "eval_end",
-            "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
+            "opinion_unverified", "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
             "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
             "op_next", "op_from", "delist_date", "delist_why", "nondistress_delist",
             "y_opinion", "y_delist_confirmed", "y_delist_event", "y_confirmed", "y_any", "censored"]
