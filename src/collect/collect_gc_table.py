@@ -37,6 +37,24 @@ def target_reports(year: int):
     return cur.sort_values("rcept_no").groupby("corp_code").first().reset_index()[["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt"]]
 
 
+def original_targets(year: int, todo):
+    """원본 접수번호로 바꿔 받을 보고서. 왜: 감사의견 API 는 정정이 있으면 정정본만 준다 (P0 보완 1: 2024 에 644곳).
+    정정본의 계중불 칸·감사보고서·감사의견은 원본 공시 뒤에 바뀐 것일 수 있어 평가일 기준 정보가 아니다.
+    API 당기 감사의견이 빈 회사(P0: 2025 에 30곳)는 원본이 같아도 원문 표의 의견 칸을 읽으려고 함께 받는다."""
+    import pandas as pd
+    f = pd.read_csv(PROCESSED / f"filings_{year}.csv", dtype=str).dropna(subset=["orig_rcept_no"]).set_index("corp_code")
+    df = pd.read_csv(PROCESSED / f"audit_{year}.csv", dtype=str).fillna("")
+    cur = df[(df.pos == "당기") & df.basis.isin(["별도", "단일"]) & df.stlm_dt.str.startswith(str(year))]
+    blank = set(cur.groupby("corp_code").opinion.apply(lambda x: (x == "").all()).loc[lambda x: x].index)
+    t = todo.copy()
+    orig = t.corp_code.map(f.orig_rcept_no)
+    pick = orig.notna() & ((orig != t.rcept_no) | t.corp_code.isin(blank))
+    t = t[pick].copy()
+    t["api_rcept_no"], t["rcept_no"] = t.rcept_no, orig[pick]
+    print(f"원본으로 받을 보고서 {len(t):,}개 (정정본 대신 원본 {int((orig[pick] != t.api_rcept_no).sum()):,} · API 의견 빈칸 {int(t.corp_code.isin(blank).sum()):,})")
+    return t
+
+
 def _decode(raw: bytes) -> str:
     m = re.search(rb'encoding="([\w-]+)"', raw[:200])
     enc = m.group(1).decode() if m else "utf-8"
@@ -59,11 +77,15 @@ def main(argv=None) -> int:
     ap.add_argument("--year", type=int, required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--sleep", type=float, default=0.15)
+    ap.add_argument("--original", action="store_true",
+                    help="P0 보완 2: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만, 원본 보고서로 다시 받기 → gc_table_<연도>_orig.jsonl")
     a = ap.parse_args(argv)
     key = load_key()
     todo = target_reports(a.year)
     # v2 (2-2): 감사보고서 첨부의 계중불 판정 추가 / v3 (2-3): '계속기업' 문장 자체를 저장 → 규칙을 고쳐도 다시 받지 않음
     out = PROCESSED / f"gc_table_{a.year}_v3.jsonl"
+    if a.original:
+        todo, out = original_targets(a.year, todo), PROCESSED / f"gc_table_{a.year}_orig.jsonl"
     done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:

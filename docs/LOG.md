@@ -268,3 +268,18 @@ python src/model/eval_rows.py --year 2024
 - 사건 (표본): y_opinion 36 / 2,227 / 관찰 중 60 · y_delist_confirmed 11 / 2,311 / 1 · y_delist_event 40 / 2,252 / 31
 - 금감원 32.1% 와 가깝게 보이지만 정의가 달라(금융업 제외, 창, 감사보고서 우선) 재현 근거로 쓰지 않음
 - **남은 것**: 559곳의 계중불 칸·감사보고서 문장은 아직 정정본 문서에서 읽은 것 (`doc_from_amend`). 원본 문서와 판정이 다른지 표본으로 확인할 차례 / t+1 감사의견 빈칸 (관찰 중 60 의 대부분)
+
+### P0 보완 2 — 원본 문서로 다시 읽기 (코드, 2026-12-21)
+
+- `collect_gc_table.py --year <연도> --original`: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만 **원본 보고서**로 다시 받음 → `gc_table_<연도>_orig.jsonl`
+- `eval_rows.py`: t 년은 원본 문서의 회사 칸·감사보고서 판정으로 바꿈 (`doc_from_amend` 해제). t+1 년 의견도 '최초 공시' 기준 — 정정본(재감사 후 적정 같은)이나 빈칸이면 원본 문서 표의 의견 (`op_from`)
+- 왜 t+1 도: 태영건설처럼 '최초 의견거절 → 재감사 후 적정'이면 API 는 적정을 줄 수 있다 (인수인계서 사례). 사건을 놓치는 쪽으로 틀림
+- 테스트 15 통과 (가짜 자료)
+
+**집 PC 에서 돌릴 것**
+```
+python src/collect/collect_filings.py --year 2025
+python src/collect/collect_gc_table.py --year 2024 --original
+python src/collect/collect_gc_table.py --year 2025 --original
+python src/model/eval_rows.py --year 2024
+```
