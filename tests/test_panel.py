@@ -55,6 +55,12 @@ def test_panel_rules(tmp_path, monkeypatch):
         ("B", "CIS", "dart_OperatingIncomeLoss", "영업이익", "1", 7.0),
         ("C", "BS", "-표준계정코드 미사용-", "사채및차입금", "1", 80.0),                    # 이름만 있음 → 미확인
         ("D", "BS", "-표준계정코드 미사용-", "전환사채", "1", 80.0),                       # 전환사채는 차입 이름으로 안 봄
+        ("E", "BS", "-표준계정코드 미사용-", "단기 차입금", "1", 30.0),                    # 정확한 이름 → 이름 보충
+        ("E", "BS", "-표준계정코드 미사용-", "장기차입금", "2", 20.0),
+        ("F", "BS", "ifrs-full_ShorttermBorrowings", "단기차입금", "1", 10.0),
+        ("F", "BS", "-표준계정코드 미사용-", "단기차입금", "2", 99.0),                     # id 값이 있으면 이름 줄은 안 씀
+        ("F", "BS", "-표준계정코드 미사용-", "차입금", "3", 50.0),                         # id 차입이 있으면 묶음 '차입금' 안 씀
+        ("G", "BS", "-표준계정코드 미사용-", "차입금", "1", 70.0),                         # 묶음만 있음 → unsplit
     ]
     pd.DataFrame([{"corp_code": c, "year": 2024, "rcept_no": "20250320000001", "sj_div": s, "account_id": i, "account_nm": n,
                    "ord": o, "cur": v, "prev": float("nan")} for c, s, i, n, o, v in rows]).to_csv(proc / "fs_staging_2024.csv", index=False)
@@ -64,3 +70,6 @@ def test_panel_rules(tmp_path, monkeypatch):
     assert p.loc["B", "operating_income_cur"] == 7 and p.loc["B", "borrow_status"] == "무차입" and p.loc["B", "total_borrowings_cur"] == 0
     assert p.loc["C", "borrow_status"] == "미확인" and math.isnan(p.loc["C", "total_borrowings_cur"])
     assert p.loc["D", "borrow_status"] == "무차입"
+    assert p.loc["E", "borrow_status"] == "이름" and p.loc["E", "total_borrowings_cur"] == 50
+    assert p.loc["F", "borrow_status"] == "id" and p.loc["F", "total_borrowings_cur"] == 10
+    assert p.loc["G", "borrow_status"] == "이름" and p.loc["G", "borrowings_unsplit_cur"] == 70 and p.loc["G", "total_borrowings_cur"] == 70
