@@ -167,3 +167,16 @@ def test_original_document_overrides_amended_judgment_and_next_opinion(fake):
     assert miss["문서가 아직 정정본"] == 0
     assert (r.loc["B", "op_next"], r.loc["B", "op_from"]) == ("적정", "API(정정본)")   # 원본 칸 '-' 는 덮어쓰지 않음
     assert miss["t+1 원본 문서에서 의견 못 읽음"] == 1
+
+
+def test_population_uses_original_opinion(fake):
+    # B: API(정정본)는 적정인데 원본 문서는 의견거절 → 모집단에서 뺌 / E: 원본에 표·첨부 없음 → 의견 확인 안 됨 표시
+    pd.DataFrame({"corp_code": ["B", "E"], "orig_rcept_no": ["20250310000001", "20250310000002"]}).to_csv(fake / "filings_2024.csv", index=False)
+    with open(fake / "gc_table_2024_orig.jsonl", "w", encoding="utf-8") as f:
+        f.write(json.dumps({"corp_code": "B", "rcept_no": "20250310000001", "rows": [{"pos": "당기", "kind": "감사보고서", "gc": "-", "opinion": "의견거절"}],
+                            "audits": [{"kind": "별도", "sentences": []}]}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"corp_code": "E", "rcept_no": "20250310000002", "rows": [], "audits": []}, ensure_ascii=False) + "\n")
+    a, miss = eval_rows.build(2024)
+    r = a.set_index("corp_code")
+    assert "B" not in r.index and miss["원본 의견이 비적정이라 모집단에서 뺀 곳"] == 1
+    assert bool(r.loc["E", "opinion_unverified"]) and not bool(r.loc["A", "opinion_unverified"])
