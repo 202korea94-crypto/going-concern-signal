@@ -36,6 +36,7 @@ from src.model.compare_sources import audit_source  # noqa: E402
 from src.model.milestone1 import ADEQ, EVENT_NARROW, NEG_EVENT, NOT_DISTRESS, first_report  # noqa: E402
 
 NAN = float("nan")
+OPINION = re.compile(r"^(적정|한정|부적정|의견\s*거절)")      # 감사의견으로 읽을 수 있는 칸
 
 
 # ---------- 판정 규칙 (데이터 없이 테스트할 수 있게 순수 함수로) ----------
@@ -173,7 +174,7 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
         miss["원본 접수번호 못 찾음"] = len(a)
     # 원문 계중불 칸·감사보고서 문장은 아직 API 접수번호(정정본일 수 있음)의 문서에서 읽은 것 → 표시해 두고 따로 센다
     a["doc_from_amend"] = a.eval_from.ne("API")
-    miss["평가일을 원본으로 바꾼 곳(문서는 정정본)"] = int(a.doc_from_amend.sum())
+    miss["평가일을 원본으로 바꾼 곳"] = int(a.doc_from_amend.sum())
     a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
 
     # 제외 표시
@@ -226,11 +227,14 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
             f = pd.read_csv(fp, dtype=str).dropna(subset=["orig_rcept_no"]).set_index("corp_code")
             amended = a.corp_code.map(f.orig_rcept_no).ne(a.corp_code.map(b.rcept_no)) & a.corp_code.isin(b.index) & a.corp_code.isin(f.index)
             od2 = original_docs(year + 1)
-            use = a.corp_code.isin(od2.index) & (amended | op.eq(""))
-            op = op.where(~use, a.corp_code.map(od2.opinion).fillna(""))
+            # 원본 문서 표에서 의견을 못 읽은 곳('-'·빈칸, P0 보완 2 실행에서 약 90곳)은 덮어쓰지 않는다 — 모르는 것을 빈칸으로 만들지 않게
+            doc_op = a.corp_code.map(od2.opinion).fillna("")
+            use = a.corp_code.isin(od2.index) & (amended | op.eq("")) & doc_op.str.match(OPINION)
+            op = op.where(~use, doc_op)
             a.loc[use, "op_from"] = "원본 문서"
             a.loc[amended & ~use, "op_from"] = "API(정정본)"
             miss["t+1 의견이 정정본 그대로"] = int((amended & ~use).sum())
+            miss["t+1 원본 문서에서 의견 못 읽음"] = int((a.corp_code.isin(od2.index) & (amended | op.eq("")) & ~doc_op.str.match(OPINION)).sum())
         a["op_next"] = op
         a["y_opinion"] = [NAN if o == "" else float(not ADEQ.match(o)) for o in op]
     else:

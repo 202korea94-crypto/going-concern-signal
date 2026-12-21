@@ -151,12 +151,12 @@ def test_original_document_overrides_amended_judgment_and_next_opinion(fake):
         f.write(json.dumps({"corp_code": "B", "rcept_no": "20250310000001", "rows": [{"pos": "당기", "kind": "감사보고서", "gc": "-", "opinion": "적정"}],
                             "audits": [{"kind": "별도", "sentences": [gc]}]}, ensure_ascii=False) + "\n")
     # 2025: A 는 API 가 재감사 후 정정본(의견거절 → ?)을 줬다고 치고, 원본 문서 의견은 '한정' / C 는 API 의견 빈칸 → 원본 문서 '적정'
-    pd.DataFrame({"corp_code": ["A", "C"], "orig_rcept_no": ["20260301000001", "20260320000001"]}).to_csv(fake / "filings_2025.csv", index=False)
+    pd.DataFrame({"corp_code": ["A", "C", "B"], "orig_rcept_no": ["20260301000001", "20260320000001", "20260301000002"]}).to_csv(fake / "filings_2025.csv", index=False)
     au = pd.read_csv(fake / "audit_2025.csv", dtype=str)
     au.loc[au.corp_code == "C", "opinion"] = ""
     au.to_csv(fake / "audit_2025.csv", index=False)
     with open(fake / "gc_table_2025_orig.jsonl", "w", encoding="utf-8") as f:
-        for c, rno, op in (("A", "20260301000001", "한정"), ("C", "20260320000001", "적정")):
+        for c, rno, op in (("A", "20260301000001", "한정"), ("C", "20260320000001", "적정"), ("B", "20260301000002", "-")):
             f.write(json.dumps({"corp_code": c, "rcept_no": rno, "rows": [{"pos": "당기", "kind": "감사보고서", "gc": "-", "opinion": op}],
                                 "audits": []}, ensure_ascii=False) + "\n")
     a, miss = eval_rows.build(2024)
@@ -165,3 +165,5 @@ def test_original_document_overrides_amended_judgment_and_next_opinion(fake):
     assert (r.loc["A", "op_next"], r.loc["A", "op_from"], r.loc["A", "y_opinion"]) == ("한정", "원본 문서", 1.0)
     assert (r.loc["C", "op_next"], r.loc["C", "op_from"], r.loc["C", "y_opinion"]) == ("적정", "원본 문서", 0.0)
     assert miss["문서가 아직 정정본"] == 0
+    assert (r.loc["B", "op_next"], r.loc["B", "op_from"]) == ("적정", "API(정정본)")   # 원본 칸 '-' 는 덮어쓰지 않음
+    assert miss["t+1 원본 문서에서 의견 못 읽음"] == 1
