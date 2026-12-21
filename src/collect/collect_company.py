@@ -40,13 +40,29 @@ def company(corp_code: str, key: str, sleep: float) -> dict:
     return d
 
 
+def all_cached() -> list[dict]:
+    """data/raw/company 에 저장된 정상 응답 전부 → company.csv 의 줄."""
+    rows = []
+    for path in sorted(OUT.glob("*.json")):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if d.get("status") == "000":
+            rows.append({k: (d.get(k) or "").strip() for k in FIELDS})
+    return rows
+
+
 def main(argv=None) -> int:
     import pandas as pd
     ap = argparse.ArgumentParser()
     ap.add_argument("--year", type=int, default=2024, help="audit_<연도>.csv 에 있는 회사를 대상으로")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--sleep", type=float, default=0.15)
+    ap.add_argument("--rebuild", action="store_true", help="API 를 부르지 않고 저장된 응답으로 company.csv 만 다시 만듦")
     a = ap.parse_args(argv)
+    if a.rebuild:
+        rows = all_cached()
+        pd.DataFrame(rows, columns=list(FIELDS)).to_csv(PROCESSED / "company.csv", index=False, encoding="utf-8-sig")
+        print(f"company.csv 다시 만듦: {len(rows):,}곳")
+        return 0
     key = load_key()
     codes = pd.read_csv(PROCESSED / f"audit_{a.year}.csv", dtype=str).corp_code.dropna().unique().tolist()
     if a.limit:
@@ -70,9 +86,12 @@ def main(argv=None) -> int:
             rows.append({k: (d.get(k) or "").strip() for k in FIELDS})
         if i % 500 == 0:
             print(f"  {i:,}/{len(codes):,} · 새로 받음 {new:,}", flush=True)
+    # company.csv 는 이번 연도 대상만이 아니라 지금까지 받은 회사 전부로 만든다.
+    # (2026-12-22: --year 2023 실행이 2024 회사를 지워 2024 평가행에 '업종코드 없음' 132곳이 생겼다)
+    rows = all_cached()
     out = PROCESSED / "company.csv"
     pd.DataFrame(rows, columns=list(FIELDS)).to_csv(out, index=False, encoding="utf-8-sig")
-    print(f"\n상태: {dict(stat)} · 새로 부른 API {new:,}번 · 업종코드 빈 곳 {sum(1 for r in rows if not r['induty_code'])}곳 · 저장: {out}")
+    print(f"\n상태: {dict(stat)} · 새로 부른 API {new:,}번 · company.csv {len(rows):,}곳(받은 회사 전부) · 업종코드 빈 곳 {sum(1 for r in rows if not r['induty_code'])}곳 · 저장: {out}")
     return 0
 
 
