@@ -1,5 +1,5 @@
 # 회계사 설계 변수 (실험 B) — 결과를 보기 전에 고정 (로드맵 v2 3절)
-# 2026-12-22 원택 님 승인: docs/FEATURES_B_v1_draft.md 의 추천대로 (넣기 12 · 보류 3), 12번 분모 = 전기 자산총계
+# 2026-12-22 확정: docs/FEATURES_B_v1_draft.md 의 추천안 (넣기 12 · 보류 3), 12번 분모 = 전기 자산총계
 # 고치면 version 을 올리고 이전 평가는 무효. 산식은 src/model/features.py 의 같은 이름 함수
 version: B-v1
 features:

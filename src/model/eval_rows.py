@@ -62,7 +62,7 @@ def decide_gc(audit_sep: str, table: str, api: bool) -> tuple[str, str]:
 # 한국표준산업분류: 64 금융업 · 65 보험 및 연금업 · 66 금융 및 보험 관련 서비스업
 FINANCE = re.compile(r"^6[456]")
 HOLDING = re.compile(r"^64992")     # 지주회사 — 자회사 업종과 상관없이 이 코드 (2024: 55곳, 대부분 LG·SK·CJ 같은 비금융 지주)
-# 2026-12-21 원택 님 결정: 지주회사 코드 중 **금융지주만** 금융업으로 뺀다. 2024 의 금융지주 8곳은 이름에 '금융'이 있거나 신한지주
+# 2026-12-21 결정: 지주회사 코드 중 **금융지주만** 금융업으로 뺀다. 2024 의 금융지주 8곳은 이름에 '금융'이 있거나 신한지주
 FIN_HOLDING = re.compile(r"금융|^신한지주$")
 
 
@@ -227,7 +227,7 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     a["gc"] = [d[0] for d in dec]
     a["gc_source"] = [d[1] for d in dec]
     # 사람이 감사보고서 원문으로 확인한 결과가 마지막 판정 (2026-12-22: 인트로메딕 2023 — 강조사항 문단 안에
-    # '계속기업 관련 중요한 불확실성' 소제목이 있어 문장 규칙으로는 아니오였지만 원택 님 확인으로 예)
+    # '계속기업 관련 중요한 불확실성' 소제목이 있어 문장 규칙으로는 아니오였지만 원문 대조로 예)
     if rv.exists():
         human = a.corp_name.map(review).fillna("")
         fix = human.isin(["예", "아니오"]) & human.ne(a.gc)
@@ -270,7 +270,7 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     k["code"] = k["종목코드"].astype(str).str.strip().str.zfill(6)
     k["d"] = pd.to_datetime(k["폐지일자"]).dt.date
     kind_end = max(k.d)
-    # 이전상장(코넥스→코스닥, 코스닥→유가증권)은 다른 시장으로 옮긴 것이라 폐지가 아니다 (2026-12-22 원택 님 결정).
+    # 이전상장(코넥스→코스닥, 코스닥→유가증권)은 다른 시장으로 옮긴 것이라 폐지가 아니다 (2026-12-22 결정).
     # 지우지 않으면 회사별 '마지막 폐지'가 이전상장 줄로 덮여 진짜 폐지를 놓치거나, 평가일 전 폐지로 잘못 보인다
     k = k[~k["폐지사유"].astype(str).str.contains(TRANSFER)]
     k = k.sort_values("d").drop_duplicates("code", keep="last").set_index("code")

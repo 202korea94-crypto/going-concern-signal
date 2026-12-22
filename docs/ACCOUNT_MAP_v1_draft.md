@@ -55,7 +55,7 @@
 | 34 | 재무활동현금흐름 | ifrs-full_CashFlowsFromUsedInFinancingActivities | 외부 자금 의존 |
 | 35 | 이자의 지급 | ifrs-full_InterestPaidClassifiedAsOperatingActivities · …AsFinancingActivities | 이자보상(현금 기준) | 영업·재무 어느 쪽에 분류했는지 회사마다 다름 → 합산 |
 
-## 결정 (2026-12-22, 원택 님 — Claude 추천대로)
+## 결정 (2026-12-22)
 
 1. **이자보상배율**: 이자 = 현금흐름표 '이자의 지급'(영업·재무 합산), 없으면 금융원가로 대체 + 출처 열. 이유: 금융원가엔 외환·파생 손실이 섞임, 이자 지급은 K-IFRS 1007 별도 공시라 표시율이 높을 것 (확인 전)
 2. **전환사채(#13)**: 원계정(A)에 넣지 않고 **회계사 설계 변수(B)** — 계정명 '전환사채' 포함 규칙으로 유동 전환사채 금액. 이유: 계정명이 제각각이라 A 에선 결측이 많고, '코스닥 부실의 전환사채'는 회계사 지식이라 A 대 B 질문에 맞음
@@ -68,4 +68,4 @@
 ## 다음 (실행 결과가 나오면)
 
 - 각 후보 account_id 의 실제 출현 회사 비율을 옆에 채움 → 50% 미만이면 다른 id · 계정명 규칙 추가
-- 원택 님 승인 → `src/panel/account_map_v1.csv` 로 고정 (바꾸면 v2, 이전 평가는 무효 — ROADMAP v2 3절)
+- 승인 → `src/panel/account_map_v1.csv` 로 고정 (바꾸면 v2, 이전 평가는 무효 — ROADMAP v2 3절)
