@@ -2,14 +2,14 @@
 
     python src/panel/build_panel.py --year 2024     # data/processed/fs_staging_2024.csv → data/processed/panel_2024.csv
 
-규칙 (매핑표 `src/panel/account_map_v1.csv`, 2026-12-22 원택 님 결정)
+규칙 (매핑표 `src/panel/account_map_v1.csv`, 2026-12-22 결정)
 - sum: 목록의 account_id 를 모두 더함 / first: 앞에서부터 처음 있는 것 하나 (묶음 표시와 순수 계정이 겹치지 않게)
 - 같은 회사에 같은 account_id 줄이 여럿이면 표시 순서(ord)가 가장 앞인 줄 하나만 (상위 줄이 먼저 나옴 — 하위 내역을 두 번 세지 않게)
 - 손익은 IS 가 있으면 IS, 없으면 CIS (단일 포괄손익계산서 회사가 대부분, P1 첫 실행: 영업이익 IS 7% · CIS 90%)
 - 값이 없으면 0 이 아니라 빈 값. **총차입금**(단기 + 유동성장기 + 장기 + 사채, 리스·주식연계사채 제외)만 예외:
   차입 id 가 하나도 없고 재무상태표에 '차입금'·'사채' 이름 줄도 없으면 0 (무차입), 이름 줄이 있으면 빈 값 + borrow_status '미확인'
   — 못 찾은 차입을 0 으로 두면 차입이 많은 회사가 무차입으로 보인다
-- 차입금 이름 보충 (2026-12-22 원택 님 결정): 표준계정코드 미사용 줄 중 이름이 **정확히** NAME_FALLBACK 에 있는 줄은
+- 차입금 이름 보충 (2026-12-22 결정): 표준계정코드 미사용 줄 중 이름이 **정확히** NAME_FALLBACK 에 있는 줄은
   그 항목의 id 값이 없을 때만 채운다 → borrow_status '이름'. 첫 실행에서 미확인 217곳 중 99곳이 이런 줄이었다.
   '차입금'처럼 나뉘지 않은 이름은 borrowings_unsplit 으로 따로 둔다 (단기·장기 중 어디인지 모름)
 - fs_amended: 재무제표 접수번호가 원본이 아님 (P1 결정 3: 표시하고 민감도 분석)
@@ -61,6 +61,30 @@ def pick(lines: pd.DataFrame, rule: str, ids: list[str], col: str) -> float:
     return vals.sum() if len(vals) else float("nan")
 
 
+CAPITAL_PARTS = ("dart_IssuedCapitalOfCommonStock", "dart_IssuedCapitalOfPreferredStock")
+REVENUE_NAME = r"영업수익|매출액"
+
+
+def fill_tag_gaps(g: pd.DataFrame, out: dict) -> None:
+    """매핑표 id 로 못 찾은 두 경우만 보충 (매핑 v1.1, 2026-12-22 — 2023 위험 카드에서 알티캐스트 매출·자본금이 빈 값).
+    - 자본금: ifrs-full_IssuedCapital 이 없으면 보통주자본금 + 우선주자본금 (2023 9곳 · 2024 8곳)
+    - 매출: ifrs-full_Revenue 가 없고 ifrs-full_GrossProfit 줄의 이름이 '영업수익'·'매출액'이면 그 줄 (이름이 '매출총이익'이면 안 씀, 2023 24곳)"""
+    bs = g[g.sj_div == "BS"]
+    pl_sj = "IS" if (g.sj_div == "IS").any() else "CIS"
+    pl = g[g.sj_div == pl_sj]
+    for col in ("cur", "prev"):
+        if pd.isna(out.get(f"issued_capital_{col}")):
+            v = pd.to_numeric(bs[bs.account_id.isin(CAPITAL_PARTS)].drop_duplicates("account_id")[col], errors="coerce").dropna()
+            if len(v):
+                out[f"issued_capital_{col}"] = v.sum()
+        if pd.isna(out.get(f"revenue_{col}")):
+            r = pl[(pl.account_id == "ifrs-full_GrossProfit") & pl.account_nm.str.contains(REVENUE_NAME)
+                   & ~pl.account_nm.str.contains("매출총이익")]
+            v = pd.to_numeric(r[col], errors="coerce").dropna()
+            if len(v):
+                out[f"revenue_{col}"] = v.iloc[0]
+
+
 def company_row(g: pd.DataFrame, m: pd.DataFrame) -> dict:
     g = g.assign(_ord=pd.to_numeric(g.ord, errors="coerce")).sort_values(["sj_div", "_ord"])
     out = {}
@@ -71,6 +95,7 @@ def company_row(g: pd.DataFrame, m: pd.DataFrame) -> dict:
         lines = g[g.sj_div.isin(sj)]
         for col in ("cur", "prev"):
             out[f"{r.std}_{col}"] = pick(lines, r.rule, r.ids, col)
+    fill_tag_gaps(g, out)
     bs = g[g.sj_div == "BS"]
     names = bs.account_nm.str.replace(" ", "", regex=False)
     has_name = (names.str.contains(BORROW_NAME) & ~names.str.contains(NOT_BORROW_NAME)).any()

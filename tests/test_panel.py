@@ -73,3 +73,19 @@ def test_panel_rules(tmp_path, monkeypatch):
     assert p.loc["E", "borrow_status"] == "이름" and p.loc["E", "total_borrowings_cur"] == 50
     assert p.loc["F", "borrow_status"] == "id" and p.loc["F", "total_borrowings_cur"] == 10
     assert p.loc["G", "borrow_status"] == "이름" and p.loc["G", "borrowings_unsplit_cur"] == 70 and p.loc["G", "total_borrowings_cur"] == 70
+
+
+def test_tag_gap_fill(tmp_path, monkeypatch):
+    from src.panel import build_panel
+    monkeypatch.setattr(build_panel, "PROCESSED", tmp_path)
+    rows = [("H", "BS", "dart_IssuedCapitalOfCommonStock", "보통주자본금", "1", 100.0),
+            ("H", "BS", "dart_IssuedCapitalOfPreferredStock", "우선주자본금", "2", 20.0),
+            ("H", "CIS", "ifrs-full_GrossProfit", "영업수익(매출액)", "1", 500.0),
+            ("I", "BS", "ifrs-full_IssuedCapital", "자본금", "1", 50.0),
+            ("I", "BS", "dart_IssuedCapitalOfCommonStock", "보통주자본금", "2", 50.0),       # 상위 줄이 있으면 안 더함
+            ("I", "CIS", "ifrs-full_GrossProfit", "매출총이익", "1", 30.0)]                 # 매출총이익은 매출 아님
+    pd.DataFrame([{"corp_code": c, "year": 2024, "rcept_no": "20250320000001", "sj_div": s, "account_id": i, "account_nm": n,
+                   "ord": o, "cur": v, "prev": float("nan")} for c, s, i, n, o, v in rows]).to_csv(tmp_path / "fs_staging_2024.csv", index=False)
+    p = build_panel.build(2024).set_index("corp_code")
+    assert p.loc["H", "issued_capital_cur"] == 120 and p.loc["H", "revenue_cur"] == 500
+    assert p.loc["I", "issued_capital_cur"] == 50 and math.isnan(p.loc["I", "revenue_cur"])
