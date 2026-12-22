@@ -44,6 +44,7 @@ def gc_rows(xml: str) -> list[dict]:
     if not head:
         return []
     gi = next((i for i, c in enumerate(head) if "계속기업" in c), None)
+    ki = next((i for i, c in enumerate(head) if c.replace(" ", "") == "구분"), None if not gc_col else 1)   # 옛 양식은 '구분' 칸이 없기도 함
     oi = next((i for i, c in enumerate(head) if c.startswith("감사의견")), 3)
     ei = next((i for i, c in enumerate(head) if c.startswith("강조사항")), None)
     out, pos = [], ""
@@ -56,7 +57,7 @@ def gc_rows(xml: str) -> list[dict]:
             cells = [pos] + r
         else:
             continue
-        out.append({"pos": pos, "kind": cells[1], "opinion": cells[oi], "gc": cells[gi] if gc_col else "",
+        out.append({"pos": pos, "kind": cells[ki] if ki is not None else "감사보고서", "opinion": cells[oi], "gc": cells[gi] if gc_col else "",
                     "gc_col": gc_col, "emphs": cells[ei] if ei is not None else ""})
     return out
 
@@ -101,7 +102,11 @@ def current_row(rows: list[dict]) -> dict | None:
         return None
     first = rows[0]["pos"]
     block = [r for r in rows if r["pos"] == first]
-    return next((r for r in block if r["kind"].startswith("감사")), None)
+    hit = next((r for r in block if r["kind"].startswith("감사")), None)
+    if hit is None and not any(r["kind"].startswith(("감사", "연결")) for r in block):
+        # '구분' 칸이 없는 옛 양식(2026-12-22 발견: 칸 자리에 감사인 이름) → 사업연도의 첫 줄이 그 해 감사의견
+        hit = block[0]
+    return hit
 
 
 # 감사인이 쓴 감사보고서의 계중불 문장 (2-1 에서 확인한 방식, 2-3 에서 다듬음)

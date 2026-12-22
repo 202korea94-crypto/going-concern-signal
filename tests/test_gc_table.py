@@ -31,3 +31,16 @@ def test_old_form_still_reads_opinion():
 
 def test_no_table():
     assert gc_rows("<P>표 없음</P>") == [] and row_flag(None, []) == "열 없는 양식"
+
+
+def test_old_form_without_kind_column():
+    # 구분 칸 없이 사업연도 · 감사인 · 감사의견 (2023 이브이파킹서비스 원본 모양)
+    xml = _doc(["사업연도", "감사인", "감사의견", "강조사항 등"],
+               [["제5기(당기)", "가회계법인", "의견거절", "-"], ["제4기(전기)", "가회계법인", "적정", "-"]])
+    rows = gc_rows(xml)
+    cur = current_row(rows)
+    assert cur["opinion"] == "의견거절" and cur["kind"] == "감사보고서"
+    # 이미 저장된 옛 결과(kind 자리에 감사인 이름)도 첫 줄을 당기로
+    old = [{"pos": "당기", "kind": "가회계법인", "opinion": "의견거절", "gc": "", "gc_col": False},
+           {"pos": "전기", "kind": "가회계법인", "opinion": "적정", "gc": "", "gc_col": False}]
+    assert current_row(old)["opinion"] == "의견거절"
