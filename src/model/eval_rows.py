@@ -133,7 +133,7 @@ def original_docs(year: int) -> pd.DataFrame:
             rows.append({"corp_code": d["corp_code"], "rcept_no": d["rcept_no"],
                          "table": row_flag(cur, d["rows"]),
                          "audit": "첨부 없음" if not sep else ("예" if any(is_gc_sentence(t) for x in sep for t in x.get("sentences", [])) else "아니오"),
-                         "opinion": (cur or {}).get("opinion", "")})
+                         "opinion": re.sub(r"\s+", "", (cur or {}).get("opinion", ""))})   # '적 정' 같은 띄어쓰기
     return pd.DataFrame(rows, columns=["corp_code", "rcept_no", "table", "audit", "opinion"]).drop_duplicates("corp_code").set_index("corp_code")
 
 
