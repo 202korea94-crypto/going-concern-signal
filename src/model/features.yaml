@@ -1,0 +1,19 @@
+# 회계사 설계 변수 (실험 B) — 결과를 보기 전에 고정 (로드맵 v2 3절)
+# 2026-12-22 원택 님 승인: docs/FEATURES_B_v1_draft.md 의 추천대로 (넣기 12 · 보류 3), 12번 분모 = 전기 자산총계
+# 고치면 version 을 올리고 이전 평가는 무효. 산식은 src/model/features.py 의 같은 이름 함수
+version: B-v1
+features:
+  - {name: equity_deficit_ratio,    group: 자본,     formula: "(자본금 - 자본총계) / 자본금",                              reason: "부분·전액 자본잠식은 관리종목·폐지 요건"}
+  - {name: full_impairment,         group: 자본,     formula: "자본총계 < 0",                                            reason: "전액 잠식 문턱"}
+  - {name: net_current_liab,        group: 유동성,   formula: "유동부채 > 유동자산",                                      reason: "KSA 570 예시 상황(순유동부채)"}
+  - {name: cash_cover_st_debt,      group: 유동성,   formula: "(현금 + 단기금융상품) / (단기차입금 + 유동성장기부채 + 유동 주식연계사채)", reason: "1년 안 갚을 차입을 지금 현금으로"}
+  - {name: cfo_to_current_liab,     group: 현금흐름, formula: "영업현금흐름 / 유동부채",                                  reason: "실제 현금으로 단기 부채 감당"}
+  - {name: icr_below_1,             group: 수익성,   formula: "영업이익 <= 0 또는 영업이익 / |이자의 지급| < 1",            reason: "한계기업 잣대"}
+  - {name: debt_to_assets,          group: 차입,     formula: "총차입금 / 자산",                                         reason: "차입 의존도"}
+  - {name: borrow_unknown,          group: 차입,     formula: "borrow_status == 미확인",                                 reason: "미확인 차입을 0 으로 두지 않음 (P1)"}
+  - {name: equity_linked_to_assets, group: 차입,     formula: "(유동 + 비유동 주식연계사채) / 자산",                       reason: "한계기업의 전환사채 반복 발행"}
+  - {name: loss_and_cash_out,       group: 현금흐름, formula: "영업이익 < 0 그리고 영업현금흐름 < 0",                       reason: "장부·현금 둘 다 나쁨"}
+  - {name: accruals,                group: 이익의질, formula: "(순이익 - 영업현금흐름) / 자산",                            reason: "현금 뒷받침 없는 이익"}
+  - {name: receivables_to_sales,    group: 이익의질, formula: "매출채권 / 매출액",                                       reason: "회수 안 되는 매출"}
+  - {name: equity_decline,          group: 자본,     formula: "(전기 자본총계 - 당기 자본총계) / 전기 자산총계",            reason: "한 해 자본 감소 (분모를 자산으로 — 전기 자본이 0 이하면 부호가 뒤집혀서)"}
+held: [intangibles_to_assets, below_sales_requirement, fs_amended]

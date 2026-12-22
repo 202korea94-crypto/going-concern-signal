@@ -3,3 +3,6 @@ pandas>=2.2          # 표 다루기, KIND 상장폐지 파일 읽기
 lxml>=5.0            # pandas.read_html 이 KIND 파일(내용은 HTML)을 읽을 때 필요
 python-dotenv>=1.0   # .env 에서 API 키 읽기
 pytest>=8.0          # 자동 테스트
+scikit-learn>=1.5   # P2 실험: 로지스틱 회귀 · 그래디언트 부스팅
+pyyaml>=6.0         # 변수 정의 features.yaml
+shap>=0.45          # P2: 부스팅 SHAP 묶음별 기여
