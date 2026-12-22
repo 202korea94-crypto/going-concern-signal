@@ -77,6 +77,8 @@ def main(argv=None) -> int:
     ap.add_argument("--year", type=int, required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--sleep", type=float, default=0.15)
+    ap.add_argument("--redo", action="store_true",
+                    help="이미 받은 것도 다시 받음 — 기존 파일은 .bak 으로 옮김 (2026-12-22: 옛 양식 감사의견을 못 읽던 문제를 고친 뒤)")
     ap.add_argument("--original", action="store_true",
                     help="P0 보완 2: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만, 원본 보고서로 다시 받기 → gc_table_<연도>_orig.jsonl")
     a = ap.parse_args(argv)
@@ -86,6 +88,9 @@ def main(argv=None) -> int:
     out = PROCESSED / f"gc_table_{a.year}_v3.jsonl"
     if a.original:
         todo, out = original_targets(a.year, todo), PROCESSED / f"gc_table_{a.year}_orig.jsonl"
+    if a.redo and out.exists():
+        out.replace(out.with_suffix(".jsonl.bak"))
+        print(f"기존 파일 → {out.with_suffix('.jsonl.bak').name}")
     done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:
@@ -113,7 +118,7 @@ def main(argv=None) -> int:
             rows = gc_rows(body)
             audits = [audit_report_gc(x) for x in attachments]
             for x in rows:
-                x["flag"] = gc_flag(x["gc"])
+                x["flag"] = gc_flag(x["gc"]) if x.get("gc_col", True) else "열 없는 양식"
             cur = [x for x in rows if x["pos"] == "당기" and x["kind"].startswith("감사")]
             stat["표 없음" if not rows else f"당기 별도 {cur[0]['flag'] if cur else '줄 없음'}"] += 1
             sep = [x for x in audits if x["kind"] == "별도"]

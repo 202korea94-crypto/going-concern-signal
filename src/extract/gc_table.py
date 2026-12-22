@@ -33,11 +33,17 @@ def audit_table(xml: str) -> list[list[str]]:
 
 
 def gc_rows(xml: str) -> list[dict]:
+    """표의 줄들. 계속기업 열이 없는 옛 양식(2023 사업연도 대부분)도 감사의견은 읽는다 → gc_col False, gc ''.
+    (2026-12-22: 열이 없으면 빈 목록을 돌려줘서 2023 원본 579개 중 553개의 감사의견을 못 읽었고,
+     원본 의견거절인 이브이파킹서비스가 적정 모집단에 들어왔다)"""
     rows = audit_table(xml)
     head = next((r for r in rows if any("계속기업" in c for c in r)), None)
+    gc_col = head is not None
+    if not head:
+        head = next((r for r in rows if any(c.startswith("감사의견") for c in r)), None)
     if not head:
         return []
-    gi = next(i for i, c in enumerate(head) if "계속기업" in c)
+    gi = next((i for i, c in enumerate(head) if "계속기업" in c), None)
     oi = next((i for i, c in enumerate(head) if c.startswith("감사의견")), 3)
     ei = next((i for i, c in enumerate(head) if c.startswith("강조사항")), None)
     out, pos = [], ""
@@ -50,8 +56,8 @@ def gc_rows(xml: str) -> list[dict]:
             cells = [pos] + r
         else:
             continue
-        out.append({"pos": pos, "kind": cells[1], "opinion": cells[oi], "gc": cells[gi],
-                    "emphs": cells[ei] if ei is not None else ""})
+        out.append({"pos": pos, "kind": cells[1], "opinion": cells[oi], "gc": cells[gi] if gc_col else "",
+                    "gc_col": gc_col, "emphs": cells[ei] if ei is not None else ""})
     return out
 
 
@@ -74,6 +80,15 @@ def gc_flag(cell: str) -> str:
     if FOOTNOTE.search(t):
         return "?"
     return "?"
+
+
+def row_flag(cur: dict | None, rows: list[dict]) -> str:
+    """당기 별도 줄 → 회사 칸 판정. 계속기업 열이 없는 양식이면 '열 없는 양식' (빈칸을 '아니오'로 읽지 않게)."""
+    if cur is None:
+        return "열 없는 양식" if not rows else "줄 없음"
+    if cur.get("gc_col") is False:
+        return "열 없는 양식"
+    return gc_flag(cur["gc"])
 
 
 YEAR_ORDER = ("당기", "전기", "전전기")

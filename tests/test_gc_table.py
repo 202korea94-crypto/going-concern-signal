@@ -1,0 +1,33 @@
+"""사업보고서 '감사의견' 표 읽기 — 계속기업 열이 있는 새 양식과 없는 옛 양식."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.extract.gc_table import current_row, gc_rows, row_flag  # noqa: E402
+
+
+def _doc(head: list[str], rows: list[list[str]]) -> str:
+    tr = lambda cells, tag="TD": "<TR>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</TR>"
+    return ("<P>회계감사인의 감사의견 등</P><P>회계감사인의 감사의견 등</P><P>회계감사인의 명칭 및 감사의견</P><TABLE>"
+            + tr(head, "TH") + "".join(tr(r) for r in rows) + "</TABLE>")
+
+
+def test_new_form_reads_gc_column():
+    xml = _doc(["사업연도", "구분", "감사인", "감사의견", "계속기업 관련 중요한 불확실성", "강조사항"],
+               [["제10기(당기)", "감사보고서", "가회계법인", "적정", "해당", "-"]])
+    rows = gc_rows(xml)
+    assert rows[0]["opinion"] == "적정" and rows[0]["gc_col"] and row_flag(current_row(rows), rows) == "예"
+
+
+def test_old_form_still_reads_opinion():
+    # 2023 사업연도 대부분: 계속기업 열이 없음 → 의견은 읽고, 회사 칸은 '아니오'가 아니라 '열 없는 양식'
+    xml = _doc(["사업연도", "구분", "감사인", "감사의견", "강조사항 등"],
+               [["제10기(당기)", "감사보고서", "가회계법인", "의견거절", "-"]])
+    rows = gc_rows(xml)
+    cur = current_row(rows)
+    assert cur["opinion"] == "의견거절" and cur["gc_col"] is False and row_flag(cur, rows) == "열 없는 양식"
+
+
+def test_no_table():
+    assert gc_rows("<P>표 없음</P>") == [] and row_flag(None, []) == "열 없는 양식"
