@@ -226,6 +226,14 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     dec = [decide_gc(s, t, g) for s, t, g in zip(a.gc_audit, a.gc_table, a.gc_api)]
     a["gc"] = [d[0] for d in dec]
     a["gc_source"] = [d[1] for d in dec]
+    # 사람이 감사보고서 원문으로 확인한 결과가 마지막 판정 (2026-12-22: 인트로메딕 2023 — 강조사항 문단 안에
+    # '계속기업 관련 중요한 불확실성' 소제목이 있어 문장 규칙으로는 아니오였지만 원택 님 확인으로 예)
+    if rv.exists():
+        human = a.corp_name.map(review).fillna("")
+        fix = human.isin(["예", "아니오"]) & human.ne(a.gc)
+        miss["사람 확인으로 바뀐 판정"] = int(fix.sum())
+        a.loc[fix, "gc"] = human[fix]
+        a.loc[fix, "gc_source"] = "사람 확인"
     other = a.gc_table.isin(["예", "예(확인)"]) | a.gc_api
     a["gc_conflict"] = a.gc_audit.isin(["예", "아니오"]) & (a.gc_audit.eq("예") != other)   # 감사보고서와 회사 칸·API 가 다름
     miss["회사 칸 미수집"] = int(a.gc_table.eq("미수집").sum())
