@@ -6,3 +6,4 @@ pytest>=8.0          # 자동 테스트
 scikit-learn>=1.5   # P2 실험: 로지스틱 회귀 · 그래디언트 부스팅
 pyyaml>=6.0         # 변수 정의 features.yaml
 shap>=0.45          # P2: 부스팅 SHAP 묶음별 기여
+tabulate>=0.9       # P2: 검토표를 마크다운 표로
