@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.collect.check_sources import PROCESSED, RAW, read_kind  # noqa: E402
-from src.extract.gc_table import current_row, gc_flag  # noqa: E402
+from src.extract.gc_table import current_row, gc_flag, row_flag  # noqa: E402
 
 # 부실과 무관한 폐지 (KIND 폐지사유 문구) — 이 회사들은 '부실' 로 세지 않는다
 NOT_DISTRESS = re.compile(r"합병|이전상장|기업인수목적|스팩|신청에 의한|존속기간|완전자회사|유가증권시장 상장|코스닥시장 상장|증권거래소 상장"
@@ -69,7 +69,7 @@ def gc_from_table(year: int) -> dict[str, str]:
                 continue
             d = json.loads(l)
             cur = current_row(d["rows"])          # 저장된 칸 글자로 다시 판정 (규칙을 고쳐도 다시 받을 필요 없음)
-            out[d["corp_code"]] = gc_flag(cur["gc"]) if cur else ("열 없는 양식" if not d["rows"] else "줄 없음")
+            out[d["corp_code"]] = row_flag(cur, d["rows"])
     return out
 
 

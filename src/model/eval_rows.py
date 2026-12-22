@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.collect.check_sources import PROCESSED, RAW, read_kind  # noqa: E402
-from src.extract.gc_table import current_row, gc_flag  # noqa: E402
+from src.extract.gc_table import current_row, gc_flag, row_flag  # noqa: E402
 from src.model.compare_sources import audit_source  # noqa: E402
 from src.model.milestone1 import ADEQ, EVENT_NARROW, NEG_EVENT, NOT_DISTRESS, first_report  # noqa: E402
 
@@ -114,7 +114,7 @@ def table_flags(year: int) -> dict[str, str]:
         if l.strip():
             d = json.loads(l)
             cur = current_row(d["rows"])
-            out[d["corp_code"]] = gc_flag(cur["gc"]) if cur else ("열 없는 양식" if not d["rows"] else "줄 없음")
+            out[d["corp_code"]] = row_flag(cur, d["rows"])
     return out
 
 
@@ -131,7 +131,7 @@ def original_docs(year: int) -> pd.DataFrame:
             cur = current_row(d["rows"])
             sep = [x for x in d.get("audits", []) if x["kind"] == "별도"]
             rows.append({"corp_code": d["corp_code"], "rcept_no": d["rcept_no"],
-                         "table": gc_flag(cur["gc"]) if cur else ("열 없는 양식" if not d["rows"] else "줄 없음"),
+                         "table": row_flag(cur, d["rows"]),
                          "audit": "첨부 없음" if not sep else ("예" if any(is_gc_sentence(t) for x in sep for t in x.get("sentences", [])) else "아니오"),
                          "opinion": (cur or {}).get("opinion", "")})
     return pd.DataFrame(rows, columns=["corp_code", "rcept_no", "table", "audit", "opinion"]).drop_duplicates("corp_code").set_index("corp_code")
