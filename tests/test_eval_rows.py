@@ -76,26 +76,30 @@ def fake(tmp_path, monkeypatch):
         ("D", "라은행", "000004", "20250320", "적정", "-"),         # 금융업 → 제외
         ("E", "마회사", "000005", "20250320", "적정", "-"),         # 부실 폐지 확정 (t+1 보고서 없음)
         ("F", "바회사", "000006", "20250320", "한정", "-"),         # 모집단 아님
+        ("G", "사회사", "000007", "20250320", "적정", "-"),         # 평가일 전에 이미 폐지(완전자회사 편입) → 표본 제외
     ]
     pd.DataFrame(_audit_rows(2024, corps)).to_csv(proc / "audit_2024.csv", index=False)
     nxt = [("A", "가회사", "000001", "20260320", "의견거절", ""), ("B", "나회사", "000002", "20260320", "적정", ""),
-           ("C", "다회사", "000003", "20260320", "적정", ""), ("D", "라은행", "000004", "20260320", "적정", "")]
+           ("C", "다회사", "000003", "20260320", "적정", ""), ("D", "라은행", "000004", "20260320", "적정", ""),
+           ("G", "사회사", "000007", "20260320", "적정", "")]
     pd.DataFrame(_audit_rows(2025, nxt)).to_csv(proc / "audit_2025.csv", index=False)
-    tbl = {"A": "해당사항 없음", "B": "-", "C": "주1)", "D": "-", "E": "-"}
+    tbl = {"A": "해당사항 없음", "B": "-", "C": "주1)", "D": "-", "E": "-", "G": "-"}
     aud = {"A": [{"kind": "별도", "sentences": ["…계속기업으로서의 존속능력에 유의적 의문을 제기할 만한 중요한 불확실성이 존재함을 나타냅니다."], "snippet": ""}],
            "B": [{"kind": "별도", "sentences": [], "snippet": ""}], "C": [], "D": [{"kind": "별도", "sentences": [], "snippet": ""}],
-           "E": [{"kind": "별도", "sentences": [], "snippet": ""}]}
+           "E": [{"kind": "별도", "sentences": [], "snippet": ""}], "G": [{"kind": "별도", "sentences": [], "snippet": ""}]}
     with open(proc / "gc_table_2024_v3.jsonl", "w", encoding="utf-8") as f:
         for c, cell in tbl.items():
             f.write(json.dumps({"corp_code": c, "rcept_no": "x", "rows": [{"pos": "당기", "kind": "감사보고서", "gc": cell}],
                                 "audits": aud[c]}, ensure_ascii=False) + "\n")
-    pd.DataFrame({"corp_code": list("ABCDE"), "induty_code": ["264", "264", "", "64110", "264"]}).to_csv(proc / "company.csv", index=False)
+    pd.DataFrame({"corp_code": list("ABCDEG"), "induty_code": ["264", "264", "", "64110", "264", "264"]}).to_csv(proc / "company.csv", index=False)
     pd.DataFrame({"rcept_no": ["1", "2"], "corp_code": ["C", "B"], "rcept_dt": ["20250801", "20250801"],
                   "report_nm": ["주권매매거래정지(상장폐지 사유 발생)", "상장폐지 사유 발생 해소"]}).to_csv(proc / "exchange_2025-01-01_2025-12-31.csv", index=False)
     pd.DataFrame({"rcept_no": ["3"], "corp_code": ["B"], "rcept_dt": ["20260105"], "report_nm": ["기타"]}).to_csv(
         proc / "exchange_2026-01-01_2026-06-30.csv", index=False)
     html = ("<html><head><meta http-equiv=Content-Type content='text/html; charset=utf-8'></head><body><table><tr><th>종목코드</th><th>폐지일자</th><th>폐지사유</th></tr>"
             "<tr><td>000005</td><td>2025-10-01</td><td>감사의견 거절</td></tr>"
+            "<tr><td>000002</td><td>2025-06-01</td><td>유가증권시장 상장</td></tr>"           # 이전상장 → 폐지 아님
+            "<tr><td>000007</td><td>2025-02-01</td><td>타법인의 완전자회사로 편입</td></tr>"
             "<tr><td>009999</td><td>2026-12-01</td><td>신청에 의한 상장폐지</td></tr></table></body></html>")
     (raw / "kind_delisted.xls").write_text(html, encoding="utf-8")
     return proc
@@ -113,6 +117,8 @@ def test_build_end_to_end(fake):
     assert math.isnan(r.loc["C", "financial"]) and miss["업종코드 없음"] == 1
     assert r.loc["E", "y_delist_confirmed"] == 1 and math.isnan(r.loc["E", "y_opinion"]) and r.loc["E", "y_any"] == 1
     assert miss["t+1 감사의견 없음"] == 1 and miss["거래소 공시 기간 부족(관찰 중)"] == 0
+    assert pd.isna(r.loc["B", "delist_date"]) and not bool(r.loc["B", "nondistress_delist"])     # 이전상장 무시
+    assert bool(r.loc["G", "delisted_before_eval"]) and bool(r.loc["G", "excluded"]) and miss["평가일 전 폐지(표본 제외)"] == 1
 
 
 def test_missing_exchange_period_means_censored(fake):
@@ -121,7 +127,7 @@ def test_missing_exchange_period_means_censored(fake):
     r = a.set_index("corp_code")
     assert math.isnan(r.loc["B", "y_delist_event"]) and bool(r.loc["B", "censored"])
     assert r.loc["C", "y_delist_event"] == 1 and not bool(r.loc["C", "censored"])   # 사건이 이미 보이면 1
-    assert miss["거래소 공시 기간 부족(관찰 중)"] == 4
+    assert miss["거래소 공시 기간 부족(관찰 중)"] == 5
 
 
 def test_original_filing_is_earliest_of_same_period():
@@ -140,7 +146,7 @@ def test_eval_date_moves_to_original_filing(fake):
     r = a.set_index("corp_code")
     assert r.loc["B", "eval_date"] == date(2025, 3, 10) and r.loc["B", "eval_from"] == "원본(공시검색)"
     assert r.loc["B", "eval_end"] == date(2026, 3, 10) and bool(r.loc["B", "doc_from_amend"])
-    assert r.loc["A", "eval_from"] == "API" and miss["원본 접수번호 못 찾음"] == 4
+    assert r.loc["A", "eval_from"] == "API" and miss["원본 접수번호 못 찾음"] == 5
 
 
 def test_original_document_overrides_amended_judgment_and_next_opinion(fake):

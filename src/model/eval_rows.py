@@ -137,6 +137,9 @@ def original_docs(year: int) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["corp_code", "rcept_no", "table", "audit", "opinion"]).drop_duplicates("corp_code").set_index("corp_code")
 
 
+TRANSFER = r"이전상장|유가증권시장\s*상장|코스닥시장\s*상장"
+
+
 def exchange_events() -> tuple[pd.Series, list[tuple[date, date]]]:
     """받아 둔 거래소 공시 파일 전부 → 회사별 '폐지 사유 발생(좁게)' 날짜들과, 받은 기간 목록."""
     ranges, frames = [], []
@@ -259,12 +262,19 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     k["code"] = k["종목코드"].astype(str).str.strip().str.zfill(6)
     k["d"] = pd.to_datetime(k["폐지일자"]).dt.date
     kind_end = max(k.d)
+    # 이전상장(코넥스→코스닥, 코스닥→유가증권)은 다른 시장으로 옮긴 것이라 폐지가 아니다 (2026-12-22 원택 님 결정).
+    # 지우지 않으면 회사별 '마지막 폐지'가 이전상장 줄로 덮여 진짜 폐지를 놓치거나, 평가일 전 폐지로 잘못 보인다
+    k = k[~k["폐지사유"].astype(str).str.contains(TRANSFER)]
     k = k.sort_values("d").drop_duplicates("code", keep="last").set_index("code")
     dl_d = a.stock_code.map(k.d)
     why = a.stock_code.map(k["폐지사유"]).fillna("")
     distress = ~why.str.contains(NOT_DISTRESS)
     in_win = [isinstance(d, date) and s < d <= e for d, s, e in zip(dl_d, a.eval_date, a.eval_end)]
     a["delist_date"], a["delist_why"] = dl_d, why
+    # 평가일에 이미 상장사가 아닌 회사는 모집단이 아니다 (2026-12-22 결정: 표본 제외. 2023 22곳 · 2024 18곳 중 이전상장 뺀 나머지)
+    a["delisted_before_eval"] = [isinstance(d, date) and d <= s for d, s in zip(dl_d, a.eval_date)]
+    a["excluded"] = a.excluded | a.delisted_before_eval
+    miss["평가일 전 폐지(표본 제외)"] = int((a.delisted_before_eval & ~(a.spac | a.reit | a.financial.eq(1.0))).sum())
     a["y_delist_confirmed"] = [float(w and ds) if e <= kind_end else (1.0 if w and ds else NAN)
                                for w, ds, e in zip(in_win, distress, a.eval_end)]
     a["nondistress_delist"] = [w and not ds for w, ds in zip(in_win, distress)]
@@ -299,7 +309,8 @@ def main(argv=None) -> int:
     a, miss = build(a_.year)
     s = a[~a.excluded]
     print(f"{a_.year} 별도 적정 {len(a):,}곳 → 제외 스팩 {int(a.spac.sum())} · 리츠 {int(a.reit.sum())} · 금융업 {int(a.financial.eq(1).sum())}"
-          f" (그중 금융지주 {int((a.holding & a.financial.eq(1)).sum())}, 표본에 남긴 일반 지주회사 {int((a.holding & a.financial.eq(0)).sum())}) → 표본 {len(s):,}곳")
+          f" (그중 금융지주 {int((a.holding & a.financial.eq(1)).sum())}, 표본에 남긴 일반 지주회사 {int((a.holding & a.financial.eq(0)).sum())})"
+          f" · 평가일 전 폐지 {miss['평가일 전 폐지(표본 제외)']} → 표본 {len(s):,}곳")
     print("빠진 것:", miss)
     print(f"\n계중불 판정 (표본): {s.gc.value_counts().to_dict()}")
     print(pd.crosstab(s.gc_source, s.gc).to_string())
@@ -318,7 +329,7 @@ def main(argv=None) -> int:
         print(f"  {c}: 1 = {int((s[c] == 1).sum())} · 0 = {int((s[c] == 0).sum())} · 관찰 중 {int(s[c].isna().sum())}")
 
     cols = ["corp_code", "corp_name", "stock_code", "rcept_no", "stlm_dt", "eval_date", "eval_from", "doc_from_amend", "eval_end",
-            "opinion_unverified", "spac", "reit", "dec", "induty_code", "financial", "holding", "excluded",
+            "opinion_unverified", "spac", "reit", "dec", "induty_code", "financial", "holding", "delisted_before_eval", "excluded",
             "gc", "gc_source", "gc_audit", "gc_table", "gc_api", "gc_conflict",
             "op_next", "op_from", "delist_date", "delist_why", "nondistress_delist",
             "y_opinion", "y_delist_confirmed", "y_delist_event", "y_confirmed", "y_any", "censored"]
