@@ -1,6 +1,10 @@
 """P2: 회사별 위험 카드 시험판 — 미기재 회사 중 위험 상위 10곳의 요인 조합을 회계사가 읽도록.
 
-    python src/model/p2_cards.py --year 2023      # reports/p2_cards_<연도>.md
+    python src/model/p2_cards.py --year 2023      # reports/p2_cards_<연도>.md (익명) + data/private/p2_cards_<연도>_실명.md
+
+공개본은 회사 이름 대신 A사·B사 … 로 쓴다. 왜: 저장소가 공개라, 영업 중인 상장사를 '위험'으로 적은 판단이 실명으로 올라가면 안 됨.
+- 이름 ↔ 기호 대응표: data/private/card_labels_<연도>.csv (git 이 무시하는 폴더). 이미 있는 기호는 유지, 새 회사는 다음 글자
+- 회계사 판단이 채워진 공개본은 덮어쓰지 않는다 (손으로 쓴 검토 의견 보호)
 
 왜: 변수별 SHAP 방향(p2_shap_review)은 조합을 평균 낸 것이라 '매입채무가 많으면 안전' 같은 해석이 나온다.
     회계사는 한 회사의 숫자를 같이 놓고 판단하므로, 회사 단위로 위험을 올린·내린 요인을 실제 값과 보여 준다 (로드맵 P5 위험 카드의 시험판).
@@ -83,6 +87,23 @@ def outcome(r) -> str:
     return "**사건 있음** — " + " · ".join(parts) if parts else "사건 없음"
 
 
+PRIVATE = ROOT / "data" / "private"
+
+
+def card_labels(year: int, codes: list[str]) -> dict[str, str]:
+    """corp_code → 'A사' 같은 기호. 대응표가 있으면 그대로 쓰고, 없는 회사만 다음 글자를 붙여 표에 더한다."""
+    path = PRIVATE / f"card_labels_{year}.csv"
+    t = pd.read_csv(path, dtype=str) if path.exists() else pd.DataFrame(columns=["corp_code", "corp_name", "label"])
+    lab = dict(zip(t.corp_code, t.label))
+    used = set(lab.values())
+    letters = (f"{chr(65 + k % 26)}{'' if k < 26 else k // 26}사" for k in range(26 * 10))
+    for c in codes:
+        if c not in lab:
+            lab[c] = next(x for x in letters if x not in used)
+            used.add(lab[c])
+    return lab
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--year", type=int, default=2023)
@@ -105,11 +126,14 @@ def main(argv=None) -> int:
     nogc["rank"] = range(1, len(nogc) + 1)
     pidx = p.set_index("corp_code")
     hit = int(nogc.head(TOP)[TARGET].sum())
+    top = nogc.head(TOP)
+    lab = card_labels(a.year, list(top.corp_code))
     out = [f"# 위험 카드 시험판 — {a.year} 미기재 회사 위험 상위 {TOP}곳 (부스팅 B, +폐지 사유 발생)", "",
            f"- 미기재 {len(nogc):,}곳 중 사건 {int(nogc[TARGET].sum())}곳. 상위 {TOP}곳 중 사건 {hit}곳",
            "- 점수·요인 모두 그 회사를 학습에 안 쓴 모델에서 나옴. 요인 = SHAP (+ 위험을 올림 / - 내림)",
            "- 금액은 별도 재무제표 당기, 억 원. **판단할 것: 이 조합이면 위험하다고 볼 만한가 / 놓친 맥락은 없는가**", ""]
-    for _, r in nogc.head(TOP).iterrows():
+    names = {}
+    for _, r in top.iterrows():
         i = d.index[d.corp_code == r.corp_code][0]
         s = pd.Series(sv[i], index=cols)
         up, down = s.sort_values(ascending=False).head(3), s.sort_values().head(2)
@@ -120,15 +144,29 @@ def main(argv=None) -> int:
             fm = lambda v: "빈 값" if pd.isna(v) else f"{v / 1e8:,.0f}"
             money = (f"매출 {fm(g('revenue'))} · 영업이익 {fm(g('operating_income'))} · 당기순이익 {fm(g('net_income'))} · "
                      f"영업현금흐름 {fm(g('cfo'))} · 현금 {fm(g('cash'))} · 자본총계 {fm(g('equity'))} · 자본금 {fm(g('issued_capital'))}")
-        out += [f"## {int(r['rank'])}. {r.corp_name} — {outcome(r)}", "",
+        names[lab[r.corp_code]] = r.corp_name
+        out += [f"## {int(r['rank'])}. {lab[r.corp_code]} — {outcome(r)}", "",
                 f"- 핵심 숫자(억): {money or '재무제표 없음'}",
                 "- 위험을 올린 요인: " + " / ".join(f"{label(c)} {show(c, d.at[i, c])} ({v:+.2f})" for c, v in up.items()),
                 "- 위험을 내린 요인: " + " / ".join(f"{label(c)} {show(c, d.at[i, c])} ({v:+.2f})" for c, v in down.items()),
                 "- 회계사 판단: ", ""]
+    text = "\n".join(out) + "\n"
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"corp_code": c, "corp_name": names.get(l, ""), "label": l} for c, l in lab.items()]) \
+        .to_csv(PRIVATE / f"card_labels_{a.year}.csv", index=False, encoding="utf-8-sig")
+    real = text
+    for l, n in names.items():
+        real = real.replace(f". {l} — ", f". {n} ({l}) — ")
+    (PRIVATE / f"p2_cards_{a.year}_실명.md").write_text(real, encoding="utf-8")
     path = ROOT / "reports" / f"p2_cards_{a.year}.md"
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print("\n".join(out))
-    print(f"\n저장: {path}")
+    if path.exists() and any(l.startswith("- 회계사 판단: ") and l.strip() != "- 회계사 판단:"
+                             for l in path.read_text(encoding="utf-8").splitlines()):
+        print(f"공개본에 회계사 판단이 있어 덮어쓰지 않음: {path} (새 카드는 {PRIVATE} 실명본 참고)")
+    else:
+        path.write_text(text, encoding="utf-8")
+        print(f"저장: {path}")
+    print(text)
+    print(f"실명본: {PRIVATE / f'p2_cards_{a.year}_실명.md'} (올리지 않음)")
     return 0
 
 
