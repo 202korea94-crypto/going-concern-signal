@@ -36,7 +36,25 @@ from src.model.compare_sources import audit_source  # noqa: E402
 from src.model.milestone1 import ADEQ, EVENT_NARROW, NEG_EVENT, NOT_DISTRESS, first_report  # noqa: E402
 
 NAN = float("nan")
-OPINION = re.compile(r"^(적정|한정|부적정|의견\s*거절)")      # 감사의견으로 읽을 수 있는 칸
+OPINION = re.compile(r"^(적정|한정|부적정|의견\s*거절)")      # 감사의견으로 읽을 수 있는 칸 (옛 기준, 비교용으로 남김)
+
+# 감사의견 칸은 회사가 자유롭게 적는다 (2026-12-23, 2022·2023 사업연도에서 발견): '연결 : 적정 / 별도 : 적정' · '(연결)적정(별도)적정' ·
+# '적 정' · 오타 '적장'·'작정'·'의겨거절' · 의견 문장 전체('…공정하게 표시하고 있습니다') · 감사인 이름 · '해당사항 없음'.
+# 옛 기준(^적정)은 이런 칸을 '적정 아님'으로 봐서 ① t 모집단에서 빠지고 ② t+1 에서는 비적정(부실)로 셌다
+# (2022 평가행: 미기재 쪽 t+1 비적정 44곳 중 적어도 15곳이 실제로는 적정). 2024 이후 칸은 정형화돼 영향 없음.
+NONCLEAN = re.compile(r"의견\s*거절|의겨거절|거절|부적정|한정")
+CLEAN = re.compile(r"적정|적장|작정|공정하게\s*표시하고|공정하게\s*표시하지\s*않은\s*사항\s*(이\s*)?(발견되지\s*아니함|없음)|^공정$")
+
+
+def opinion_class(text: str) -> str:
+    """감사의견 칸 → '적정' / '비적정' / '?'(읽을 수 없음 — 빈칸·감사인 이름·'해당사항 없음'·반기 검토 결론만 적힌 칸).
+    비적정 낱말을 먼저 본다: 의견거절 문장에 '적정성' 같은 낱말이 섞여 나오기 때문."""
+    t = re.sub(r"\s+", "", text or "")
+    if not t:
+        return "?"
+    if NONCLEAN.search(t):
+        return "?" if "검토" in t and "감사의견" not in t else "비적정"   # '반기검토의견거절' 처럼 연간 감사의견이 아닌 칸
+    return "적정" if CLEAN.search(t) else "?"
 
 
 # ---------- 판정 규칙 (데이터 없이 테스트할 수 있게 순수 함수로) ----------
@@ -161,7 +179,10 @@ def exchange_events() -> tuple[pd.Series, list[tuple[date, date]]]:
 def build(year: int) -> tuple[pd.DataFrame, dict]:
     miss = {}
     a = first_report(year)
-    a = a[a.opinion.str.match(ADEQ)].copy()
+    cls = a.opinion.map(opinion_class)
+    miss["t 의견 칸을 읽을 수 없음(모집단 제외)"] = int(cls.eq("?").sum())
+    miss["t 의견 칸 자유 기재를 적정으로 읽음"] = int((cls.eq("적정") & ~a.opinion.str.match(ADEQ)).sum())
+    a = a[cls.eq("적정")].copy()
     a["eval_date"] = pd.to_datetime(a.rcept_no.str[:8]).dt.date
     # P0 보완: 감사의견 API 가 정정본만 준 회사는 공시검색으로 찾은 원본 접수일을 평가일로 (collect_filings.py)
     fp = PROCESSED / f"filings_{year}.csv"
@@ -184,11 +205,11 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
     od0 = original_docs(year)
     moved = a.doc_from_amend & a.corp_code.isin(od0.index)
     op0 = a.corp_code.map(od0.opinion).fillna("")
-    orig_bad = moved & op0.str.match(OPINION) & ~op0.str.match(ADEQ)
+    orig_bad = moved & op0.map(opinion_class).eq("비적정")
     miss["원본 의견이 비적정이라 모집단에서 뺀 곳"] = int(orig_bad.sum())
     a = a[~orig_bad].copy()
     op0 = op0[a.index]
-    a["opinion_unverified"] = (a.doc_from_amend & a.corp_code.isin(od0.index) & ~op0.str.match(OPINION)
+    a["opinion_unverified"] = (a.doc_from_amend & a.corp_code.isin(od0.index) & op0.map(opinion_class).eq("?")
                                & a.corp_code.map(od0.audit).eq("첨부 없음"))
     miss["평가일에 감사의견 확인 안 됨(원본에 표·첨부 없음)"] = int(a.opinion_unverified.sum())
     a["eval_end"] = [d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else date(d.year + 1, 2, 28) for d in a.eval_date]
@@ -253,14 +274,19 @@ def build(year: int) -> tuple[pd.DataFrame, dict]:
             od2 = original_docs(year + 1)
             # 원본 문서 표에서 의견을 못 읽은 곳('-'·빈칸, P0 보완 2 실행에서 약 90곳)은 덮어쓰지 않는다 — 모르는 것을 빈칸으로 만들지 않게
             doc_op = a.corp_code.map(od2.opinion).fillna("")
-            use = a.corp_code.isin(od2.index) & (amended | op.eq("")) & doc_op.str.match(OPINION)
+            doc_ok = doc_op.map(opinion_class).ne("?")
+            use = a.corp_code.isin(od2.index) & (amended | op.eq("")) & doc_ok
             op = op.where(~use, doc_op)
             a.loc[use, "op_from"] = "원본 문서"
             a.loc[amended & ~use, "op_from"] = "API(정정본)"
             miss["t+1 의견이 정정본 그대로"] = int((amended & ~use).sum())
-            miss["t+1 원본 문서에서 의견 못 읽음"] = int((a.corp_code.isin(od2.index) & (amended | op.eq("")) & ~doc_op.str.match(OPINION)).sum())
+            miss["t+1 원본 문서에서 의견 못 읽음"] = int((a.corp_code.isin(od2.index) & (amended | op.eq("")) & ~doc_ok).sum())
         a["op_next"] = op
-        a["y_opinion"] = [NAN if o == "" else float(not ADEQ.match(o)) for o in op]
+        oc = op.map(opinion_class)
+        # 읽을 수 없는 칸은 부실로 세지 않고 '모름'(관찰 중과 같이 표본에서 뺌) — 옛 기준은 비적정으로 셌다
+        a["y_opinion"] = [NAN if c == "?" else float(c == "비적정") for c in oc]
+        miss["t+1 의견 칸을 읽을 수 없음(모름)"] = int((oc.eq("?") & op.ne("")).sum())
+        miss["t+1 의견 칸 자유 기재를 적정으로 읽음"] = int((oc.eq("적정") & ~op.str.match(ADEQ)).sum())
     else:
         a["op_next"], a["op_from"], a["y_opinion"] = "", "", NAN
     miss["t+1 감사의견 없음"] = int(a.y_opinion.isna().sum())

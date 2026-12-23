@@ -186,3 +186,17 @@ def test_population_uses_original_opinion(fake):
     r = a.set_index("corp_code")
     assert "B" not in r.index and miss["원본 의견이 비적정이라 모집단에서 뺀 곳"] == 1
     assert bool(r.loc["E", "opinion_unverified"]) and not bool(r.loc["A", "opinion_unverified"])
+
+
+def test_opinion_class_free_text():
+    # 2022·2023 사업연도 감사의견 칸의 자유 기재 (옛 기준 ^적정 은 모두 '비적정'으로 셌다)
+    from src.model.eval_rows import opinion_class as c
+    for t in ["적정", "연결 : 적정\n별도 : 적정", "(연결)적정\n(별도)적정", "적  정", "적장", "작정", "의견적정",
+              "[적정]\n한국채택국제회계기준에 따라 중요성의 관점에서 공정하게 표시하고 있음", "공정"]:
+        assert c(t) == "적정", t
+    for t in ["의견거절", "의겨거절", "거절", "한정(*)", "부적정", "감사범위제한으로인한한정",
+              "(별도)의견거절 … 거래의정당성, 취득금액및손상차손금액의적정성등에대하여 …"]:
+        assert c(t) == "비적정", t
+    for t in ["", "해당사항없음", "이촌회계법인", "(*1)", "예외사항없음", "(*1,*2)\n반기검토의견거절",
+              "한국채택국제회계기준에 위배되어\n작성되었다는 점이 발견되지 아니함"]:
+        assert c(t) == "?", t
