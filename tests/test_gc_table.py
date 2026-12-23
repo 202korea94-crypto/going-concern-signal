@@ -55,3 +55,9 @@ def test_short_row_is_skipped_and_kept():
     assert gc_rows(xml, skipped) == []
     assert skipped == [["제1기(당기)", "-"], ["해당"]]
     assert gc_rows(xml) == []          # 목록을 안 넘겨도 멈추지 않음
+
+
+def test_current_row_not_prior_year():
+    # 당기 줄이 빠지고 전기 줄부터 남은 표: 전기 줄을 당기로 읽지 않는다 (2022 페이퍼코리아 등)
+    rows = [{"pos": "전기", "kind": "신우회계법인", "opinion": "적정", "gc": "계속기업 관련 중요한 불확실성"}]
+    assert current_row(rows) is None

@@ -108,6 +108,10 @@ def current_row(rows: list[dict]) -> dict | None:
     if not rows:
         return None
     first = rows[0]["pos"]
+    if first in ("전기", "전전기"):
+        # 당기 줄을 못 읽고(칸 수가 달라 건너뜀) 전기 줄부터 남은 표 (2026-12-23, 2022 원문 74건·2023 원본 24건):
+        # 처음 나오는 줄을 당기로 보면 전년도 의견·계중불 칸을 올해 것으로 읽는다 → 당기 줄 없음으로 둔다
+        return None
     block = [r for r in rows if r["pos"] == first]
     hit = next((r for r in block if r["kind"].startswith("감사")), None)
     if hit is None and not any(r["kind"].startswith(("감사", "연결")) for r in block):
