@@ -3,6 +3,7 @@
     python src/collect/collect_audit.py --year 2024          # 계중불 변수 쪽 (약 2,700곳, 30분 안팎)
     python src/collect/collect_audit.py --year 2025          # 결과 쪽 (이듬해 비적정 여부)
     python src/collect/collect_audit.py --year 2024 --limit 20   # 시험으로 몇 곳만
+    python src/collect/collect_audit.py --year 2019 --sample 40  # 시험: 전체에서 고르게 40곳
 
 설계
 - 대상: 고유번호 파일에서 종목코드가 있는 회사 중, KIND 상장폐지 목록상 그 사업연도가 시작되기 전(1월 1일 이전)에 이미 폐지된 회사는 뺀다
@@ -75,12 +76,17 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--year", type=int, required=True)
     ap.add_argument("--limit", type=int, default=0, help="시험용: 앞에서 몇 곳만")
+    # 왜: 고유번호 순서 앞쪽은 옛 회사(합병된 스팩·외국 회사 등)가 몰려 있어 --limit 시험이 치우친다 (2019 시험 20곳 중 18곳 자료 없음)
+    ap.add_argument("--sample", type=int, default=0, help="시험용: 전체에서 무작위로 몇 곳 (시드 0 고정)")
     ap.add_argument("--sleep", type=float, default=0.15)
     a = ap.parse_args(argv)
 
     key = load_key()
     corps = corp_codes(key)
     todo, removed = targets(corps, a.year)
+    if a.sample:
+        import random
+        todo = sorted(random.Random(0).sample(todo, min(a.sample, len(todo))), key=lambda c: c["corp_code"])
     if a.limit:
         todo = todo[: a.limit]
     print(f"{a.year} 사업연도 대상 {len(todo):,}곳 (종목코드 있는 회사 중 {a.year}년 전에 폐지된 {removed:,}곳 제외)")
