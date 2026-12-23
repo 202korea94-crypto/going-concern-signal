@@ -95,6 +95,7 @@ def main(argv=None) -> int:
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:
         todo = todo.head(a.limit)
+    err_path = out.with_name(out.stem + "_errors.jsonl")
     print(f"{a.year}: 원문을 받을 보고서 {len(todo):,}개 (이미 뽑은 것 {len(done):,}개 건너뜀)")
     stat, t0 = Counter(), time.time()
     with open(out, "a", encoding="utf-8") as f:
@@ -114,9 +115,21 @@ def main(argv=None) -> int:
                     break
                 stat[f"오류 {code or '?'}"] += 1
                 continue
-            body, attachments = split_zip(data)
-            rows = gc_rows(body)
-            audits = [audit_report_gc(x) for x in attachments]
+            # 보고서 하나의 형식 문제로 전체 수집이 멈추지 않게: 읽기 오류는 따로 남기고 다음 보고서로 (jsonl 에 안 써서 다음 실행 때 다시 시도)
+            try:
+                body, attachments = split_zip(data)
+                skipped: list = []
+                rows = gc_rows(body, skipped)
+                audits = [audit_report_gc(x) for x in attachments]
+            except Exception as e:  # noqa: BLE001 — 형식이 제각각인 원문이라 종류를 미리 알 수 없음
+                stat["읽기 오류"] += 1
+                with open(err_path, "a", encoding="utf-8") as ef:
+                    ef.write(json.dumps({"corp_code": r.corp_code, "corp_name": r.corp_name, "rcept_no": r.rcept_no,
+                                         "error": type(e).__name__}, ensure_ascii=False) + "\n")
+                print(f"  {r.corp_name} {r.rcept_no}: 읽기 오류 {type(e).__name__} → {err_path.name} 에 기록")
+                continue
+            if skipped:
+                stat["칸 부족 줄 있음"] += 1
             for x in rows:
                 x["flag"] = gc_flag(x["gc"]) if x.get("gc_col", True) else "열 없는 양식"
             cur = [x for x in rows if x["pos"] == "당기" and x["kind"].startswith("감사")]
@@ -124,12 +137,15 @@ def main(argv=None) -> int:
             sep = [x for x in audits if x["kind"] == "별도"]
             stat["감사보고서 첨부 없음" if not audits else f"첨부 별도 계중불 {'예' if any(x['gc'] for x in sep) else '아니오'}"] += 1
             f.write(json.dumps({"corp_code": r.corp_code, "corp_name": r.corp_name, "stock_code": r.stock_code,
-                                "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows, "audits": audits}, ensure_ascii=False) + "\n")
+                                "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows, "audits": audits,
+                                "skipped_rows": skipped}, ensure_ascii=False) + "\n")
             f.flush()
             time.sleep(a.sleep)
             if i % 100 == 0:
                 print(f"  {i:,}/{len(todo):,} · {(time.time() - t0) / 60:.1f}분 · {dict(stat)}", flush=True)
-    print(f"\n결과: {dict(stat)}\n저장: {out}")
+    stat.setdefault("읽기 오류", 0)
+    stat.setdefault("칸 부족 줄 있음", 0)
+    print(f"\n결과: {dict(stat)}\n저장: {out}" + (f" · 읽기 오류 목록: {err_path}" if stat["읽기 오류"] else ""))
     return 0
 
 

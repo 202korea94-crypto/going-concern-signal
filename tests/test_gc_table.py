@@ -44,3 +44,14 @@ def test_old_form_without_kind_column():
     old = [{"pos": "당기", "kind": "가회계법인", "opinion": "의견거절", "gc": "", "gc_col": False},
            {"pos": "전기", "kind": "가회계법인", "opinion": "적정", "gc": "", "gc_col": False}]
     assert current_row(old)["opinion"] == "의견거절"
+
+
+def test_short_row_is_skipped_and_kept():
+    # 칸이 모자란 표: 예전엔 cells[ki] 에서 IndexError 로 수집 전체가 멈췄다 (2022 수집). 이제 줄만 건너뛰고 건너뛴 줄을 돌려준다
+    xml = ("<P>회계감사인의 감사의견 등</P><P>회계감사인의 감사의견 등</P><P>회계감사인의 명칭 및 감사의견</P>"
+           "<TABLE><TR><TD>계속기업 관련 중요한 불확실성</TD><TD>x</TD></TR>"
+           "<TR><TD>제1기(당기)</TD><TD>-</TD></TR><TR><TD>해당</TD></TR></TABLE>")
+    skipped = []
+    assert gc_rows(xml, skipped) == []
+    assert skipped == [["제1기(당기)", "-"], ["해당"]]
+    assert gc_rows(xml) == []          # 목록을 안 넘겨도 멈추지 않음

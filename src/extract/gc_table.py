@@ -32,10 +32,12 @@ def audit_table(xml: str) -> list[list[str]]:
     return [[_text(c[1]) for c in CELL.findall(r)] for r in rows]
 
 
-def gc_rows(xml: str) -> list[dict]:
+def gc_rows(xml: str, skipped: list | None = None) -> list[dict]:
     """표의 줄들. 계속기업 열이 없는 옛 양식(2023 사업연도 대부분)도 감사의견은 읽는다 → gc_col False, gc ''.
     (2026-12-22: 열이 없으면 빈 목록을 돌려줘서 2023 원본 579개 중 553개의 감사의견을 못 읽었고,
-     원본 의견거절인 이브이파킹서비스가 적정 모집단에 들어왔다)"""
+     원본 의견거절인 이브이파킹서비스가 적정 모집단에 들어왔다)
+    skipped 에 목록을 넘기면, 필요한 칸이 없어 못 읽은 줄을 거기에 담는다 (2026-12-23: 2022 수집 중 칸이 모자란 줄에서
+    IndexError 로 밤샘 수집 전체가 멈춤 → 줄만 건너뛰고, 버린 줄은 보고서별로 남겨 나중에 원문 대조)"""
     rows = audit_table(xml)
     head = next((r for r in rows if any("계속기업" in c for c in r)), None)
     gc_col = head is not None
@@ -56,6 +58,11 @@ def gc_rows(xml: str) -> list[dict]:
         elif len(r) == len(head) - 1:               # 사업연도 칸이 위 줄과 합쳐진 줄 (연결)
             cells = [pos] + r
         else:
+            continue
+        need = [i for i in (ki, oi, gi if gc_col else None, ei) if i is not None]
+        if need and max(need) >= len(cells):
+            if skipped is not None:
+                skipped.append(r)
             continue
         out.append({"pos": pos, "kind": cells[ki] if ki is not None else "감사보고서", "opinion": cells[oi], "gc": cells[gi] if gc_col else "",
                     "gc_col": gc_col, "emphs": cells[ei] if ei is not None else ""})
