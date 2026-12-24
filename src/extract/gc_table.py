@@ -39,12 +39,16 @@ def gc_rows(xml: str, skipped: list | None = None) -> list[dict]:
     skipped 에 목록을 넘기면, 필요한 칸이 없어 못 읽은 줄을 거기에 담는다 (2026-12-23: 2022 수집 중 칸이 모자란 줄에서
     IndexError 로 밤샘 수집 전체가 멈춤 → 줄만 건너뛰고, 버린 줄은 보고서별로 남겨 나중에 원문 대조)"""
     rows = audit_table(xml)
-    head = next((r for r in rows if any("계속기업" in c for c in r)), None)
-    gc_col = head is not None
-    if not head:
-        head = next((r for r in rows if any(c.startswith("감사의견") for c in r)), None)
+    # 머리글 = '감사의견' 칸이 있는 줄. 계속기업 열은 그 머리글에 있을 때만 인정 (2026-12-24: 예전엔 '계속기업' 글자가 있는 첫 줄을
+    # 머리글로 봐서, 열 없는 양식에서 당기 줄의 강조사항 칸('계속기업 관련 중요한 불확실성')이 머리글로 잡혔다 → 당기 줄이 사라지고
+    # 전기 줄이 당기 자리에 옴. 2021 계중불 회사의 t+1 원본 의견 11곳, 2022 회사 칸 불일치 다수가 이 때문)
+    head = next((r for r in rows if any(c.replace(" ", "").startswith("감사의견") for c in r)
+                 and not re.search(r"\((당기|전기|전전기)\)", (r[0] if r else "").replace(" ", ""))), None)
+    if head is None:
+        head = next((r for r in rows if any("계속기업" in c for c in r)), None)   # 감사의견 머리글이 없는 표 (옛 동작)
     if not head:
         return []
+    gc_col = any("계속기업" in c for c in head)
     gi = next((i for i, c in enumerate(head) if "계속기업" in c), None)
     ki = next((i for i, c in enumerate(head) if c.replace(" ", "") == "구분"), None if not gc_col else 1)   # 옛 양식은 '구분' 칸이 없기도 함
     oi = next((i for i, c in enumerate(head) if c.startswith("감사의견")), 3)

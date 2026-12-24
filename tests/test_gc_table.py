@@ -70,3 +70,14 @@ def test_decode_mislabelled_euckr():
     assert "계속기업" in _decode(raw)
     ok = '<?xml version="1.0" encoding="utf-8"?><P>계속기업</P>'.encode("utf-8")
     assert _decode(ok).endswith("<P>계속기업</P>")
+
+
+def test_header_not_taken_from_emphasis_cell():
+    # 계속기업 열 없는 옛 양식에서 당기 줄 강조사항 칸에 '계속기업 관련 중요한 불확실성' → 그 줄을 머리글로 잡지 않는다
+    xml = ("<P>회계감사인의 감사의견 등</P><P>회계감사인의 감사의견 등</P><P>회계감사인의 명칭 및 감사의견</P>"
+           "<TABLE><TR><TD>사업연도</TD><TD>감사인</TD><TD>감사의견</TD><TD>강조사항 등</TD></TR>"
+           "<TR><TD>제5기(당기)</TD><TD>가회계법인</TD><TD>의견거절</TD><TD>계속기업 관련 중요한 불확실성</TD></TR>"
+           "<TR><TD>제4기(전기)</TD><TD>가회계법인</TD><TD>적정</TD><TD>-</TD></TR></TABLE>")
+    rows = gc_rows(xml)
+    assert rows[0]["pos"] == "당기" and rows[0]["opinion"] == "의견거절" and rows[0]["gc_col"] is False
+    assert "계속기업" in rows[0]["emphs"]

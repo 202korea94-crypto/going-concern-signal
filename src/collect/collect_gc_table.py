@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.collect.check_sources import PROCESSED, get, load_key  # noqa: E402
-from src.extract.gc_table import audit_report_gc, gc_flag, gc_rows  # noqa: E402
+from src.extract.gc_table import audit_report_gc, audit_table, gc_flag, gc_rows  # noqa: E402
 
 
 def target_reports(year: int):
@@ -155,7 +155,9 @@ def main(argv=None) -> int:
             stat["감사보고서 첨부 없음" if not audits else f"첨부 별도 계중불 {'예' if any(x['gc'] for x in sep) else '아니오'}"] += 1
             f.write(json.dumps({"corp_code": r.corp_code, "corp_name": r.corp_name, "stock_code": r.stock_code,
                                 "rcept_no": r.rcept_no, "stlm_dt": r.stlm_dt, "rows": rows, "audits": audits,
-                                "skipped_rows": skipped}, ensure_ascii=False) + "\n")
+                                "skipped_rows": skipped,
+                                # 표 원본 칸도 남긴다: 읽는 규칙을 고쳐도 API 를 다시 부르지 않고 다시 읽을 수 있게 (2026-12-24)
+                                "table": audit_table(body)}, ensure_ascii=False) + "\n")
             f.flush()
             time.sleep(a.sleep)
             if i % 100 == 0:
