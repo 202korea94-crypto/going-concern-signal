@@ -141,15 +141,20 @@ def sentences_with(t: str, word: str = "계속기업", limit: int = 8, width: in
 
 # 2-4: v3 문장으로 찾은 다른 표현 (감사인마다 문장이 조금씩 다름)
 GC_HEADING = re.compile(r"계속기업\s*관련\s*중요한\s*불확실성.{0,40}(주의를\s*기울여야|단락에\s*기술된)")   # 지엔코·로지스몬
+# 2026-12-23 원문 대조에서 놓친 소제목형 (2022 에코바이브·인트로메딕·페이퍼코리아, 2023 세종메디칼):
+# '계속기업 관련 중요한 불확실성 — 재무제표에 대한 주석 39에 설명하고 있는 바와 같이' / '주석 34는 계속기업 관련 중요한 불확실성에 대하여 기술하고 있습니다'
+GC_HEADING_NOTE = re.compile(r"계속기업\s*관련\s*중요한\s*불확실성\s*(연결)?재무제표에\s*대한\s*주석\s*[\d.()\s]+(에서|에|은|는)?\s*(설명|기술)"
+                             r"|주석\s*[\d.()]+\s*(은|는)\s*계속기업\s*관련\s*중요한\s*불확실성에\s*대하여\s*(기술|설명)")
 GC_DOUBT = re.compile(r"존속능력에\s*(대하여|대해)?\s*(유의적|중대한)인?\s*의문을\s*(제기|초래)(합니다|하고\s*있습니다|하였습니다)")  # 노보믹스·로지스몬
 
 
 def is_gc_sentence(s: str) -> bool:
     """단정형 계중불 문장인가. '…존재하는지 여부에 대하여 결론을 내립니다'(모든 보고서의 조건형)는 아님."""
+    # 소제목형을 먼저 본다: 소제목 뒤 본문에 '의문을 제기할 수 있는 불확실성'이 이어지면 아래 제외 조건에 걸렸다 (2023 자이글)
+    if GC_HEADING.search(s) or GC_HEADING_NOTE.search(s):
+        return True
     if "여부에" in s or "할 수 있는" in s:
         return False
-    if GC_HEADING.search(s):
-        return True
     return "계속기업" in s and (bool(GC_SENTENCE.search(s)) or bool(GC_DOUBT.search(s))) and not CONDITIONAL.search(s)
 
 

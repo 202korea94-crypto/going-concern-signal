@@ -61,3 +61,12 @@ def test_current_row_not_prior_year():
     # 당기 줄이 빠지고 전기 줄부터 남은 표: 전기 줄을 당기로 읽지 않는다 (2022 페이퍼코리아 등)
     rows = [{"pos": "전기", "kind": "신우회계법인", "opinion": "적정", "gc": "계속기업 관련 중요한 불확실성"}]
     assert current_row(rows) is None
+
+
+def test_decode_mislabelled_euckr():
+    # 머리에 utf-8 이라고 적혔지만 실제로는 EUC-KR 인 옛 문서 (2021 원문 1,725개)
+    from src.collect.collect_gc_table import _decode
+    raw = '<?xml version="1.0" encoding="utf-8"?><P>계속기업 관련 중요한 불확실성</P>'.encode("cp949")
+    assert "계속기업" in _decode(raw)
+    ok = '<?xml version="1.0" encoding="utf-8"?><P>계속기업</P>'.encode("utf-8")
+    assert _decode(ok).endswith("<P>계속기업</P>")

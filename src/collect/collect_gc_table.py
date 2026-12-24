@@ -58,7 +58,15 @@ def original_targets(year: int, todo):
 def _decode(raw: bytes) -> str:
     m = re.search(rb'encoding="([\w-]+)"', raw[:200])
     enc = m.group(1).decode() if m else "utf-8"
-    return raw.decode("cp949" if enc.lower() in ("euc-kr", "euckr") else enc, errors="replace")
+    enc = "cp949" if enc.lower() in ("euc-kr", "euckr") else enc
+    # 2026-12-24: 2021 이전 문서 상당수는 머리에 utf-8 이라고 적혀 있지만 실제로는 EUC-KR(cp949) → 깨진 글자로 읽혀
+    # 2021 원문 2,447개 중 1,725개에서 '계속기업' 문장을 하나도 못 찾았다. 선언대로 엄격하게 읽어 보고, 실패하면 cp949 로
+    for e in dict.fromkeys([enc, "cp949"]):
+        try:
+            return raw.decode(e)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode(enc, errors="replace")
 
 
 def split_zip(data: bytes) -> tuple[str, list[str]]:
@@ -79,6 +87,8 @@ def main(argv=None) -> int:
     ap.add_argument("--sleep", type=float, default=0.15)
     ap.add_argument("--redo", action="store_true",
                     help="이미 받은 것도 다시 받음 — 기존 파일은 .bak 으로 옮김 (2026-12-22: 옛 양식 감사의견을 못 읽던 문제를 고친 뒤)")
+    ap.add_argument("--redo-empty", action="store_true",
+                    help="첨부 감사보고서는 있는데 '계속기업' 문장이 하나도 없는 보고서만 다시 받음 (인코딩 수정 뒤, 2026-12-24). 기존 파일은 .empty.bak 로 복사")
     ap.add_argument("--original", action="store_true",
                     help="P0 보완 2: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만, 원본 보고서로 다시 받기 → gc_table_<연도>_orig.jsonl")
     a = ap.parse_args(argv)
@@ -91,6 +101,13 @@ def main(argv=None) -> int:
     if a.redo and out.exists():
         out.replace(out.with_suffix(".jsonl.bak"))
         print(f"기존 파일 → {out.with_suffix('.jsonl.bak').name}")
+    if a.redo_empty and out.exists():
+        # 모든 감사보고서에는 감사인의 책임 문단에 '계속기업' 문장이 있다 → 하나도 없으면 글자가 깨진 것으로 보고 다시 받는다
+        lines = [l for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+        keep = [l for l in lines if not ((d := json.loads(l))["audits"] and not any(x["sentences"] for x in d["audits"]))]
+        out.with_suffix(".jsonl.empty.bak").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out.write_text("".join(l + "\n" for l in keep), encoding="utf-8")
+        print(f"문장 0개 보고서 {len(lines) - len(keep):,}개를 다시 받음 (원래 파일 → {out.with_suffix('.jsonl.empty.bak').name})")
     done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:
