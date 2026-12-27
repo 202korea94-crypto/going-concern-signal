@@ -152,7 +152,10 @@ def main(argv=None) -> int:
                 "- 회계사 판단: ", ""]
     text = "\n".join(out) + "\n"
     PRIVATE.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([{"corp_code": c, "corp_name": names.get(l, ""), "label": l} for c, l in lab.items()]) \
+    # 이번 상위 10곳에 없는 회사도 예전 이름을 지우지 않는다 (2026-12-27: 재실행에서 빠진 F사·I사 이름이 빈칸이 됨)
+    old = PRIVATE / f"card_labels_{a.year}.csv"
+    known = dict(zip(*pd.read_csv(old, dtype=str).fillna("")[["label", "corp_name"]].T.values)) if old.exists() else {}
+    pd.DataFrame([{"corp_code": c, "corp_name": names.get(l) or known.get(l, ""), "label": l} for c, l in lab.items()]) \
         .to_csv(PRIVATE / f"card_labels_{a.year}.csv", index=False, encoding="utf-8-sig")
     real = text
     for l, n in names.items():
