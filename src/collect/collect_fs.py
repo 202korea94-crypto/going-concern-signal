@@ -47,6 +47,7 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--sleep", type=float, default=0.15)
     a = ap.parse_args(argv)
+    stopped = False
     key = load_key()
     src = PROCESSED / f"audit_{a.corps_from or a.year}.csv"
     codes = pd.read_csv(src, dtype=str).corp_code.dropna().unique().tolist()
@@ -66,11 +67,13 @@ def main(argv=None) -> int:
         stat[st] += 1
         if st in STOP_STATUS:
             print(f"\n중단: 상태 {st} {d.get('message', '')} — 한도 또는 키 문제. 다시 돌리면 받은 것은 건너뜀")
+            stopped = True
             break
         if i % 500 == 0:
             print(f"  {i:,}/{len(codes):,} · 새로 받음 {new:,} · {dict(stat)}", flush=True)
     print(f"\n상태: {dict(stat)}  (000 정상 · 013 자료 없음) · 새로 부른 API {new:,}번 · 원본: {RAW / 'fs' / str(a.year)}")
-    return 0
+    # 한도·키 오류로 멈췄으면 0 이 아닌 값을 돌려준다: run_year.py 가 받다 만 자료로 다음 단계를 돌리지 않게 (2026-12-28)
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":

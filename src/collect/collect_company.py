@@ -58,6 +58,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sleep", type=float, default=0.15)
     ap.add_argument("--rebuild", action="store_true", help="API 를 부르지 않고 저장된 응답으로 company.csv 만 다시 만듦")
     a = ap.parse_args(argv)
+    stopped = False
     if a.rebuild:
         rows = all_cached()
         pd.DataFrame(rows, columns=list(FIELDS)).to_csv(PROCESSED / "company.csv", index=False, encoding="utf-8-sig")
@@ -81,6 +82,7 @@ def main(argv=None) -> int:
         stat[st] += 1
         if st in STOP_STATUS:
             print(f"\n중단: 상태 {st} {d.get('message', '')} — 한도 또는 키 문제. 다시 돌리면 받은 것은 건너뜀")
+            stopped = True
             break
         if st == "000":
             rows.append({k: (d.get(k) or "").strip() for k in FIELDS})
@@ -92,7 +94,8 @@ def main(argv=None) -> int:
     out = PROCESSED / "company.csv"
     pd.DataFrame(rows, columns=list(FIELDS)).to_csv(out, index=False, encoding="utf-8-sig")
     print(f"\n상태: {dict(stat)} · 새로 부른 API {new:,}번 · company.csv {len(rows):,}곳(받은 회사 전부) · 업종코드 빈 곳 {sum(1 for r in rows if not r['induty_code'])}곳 · 저장: {out}")
-    return 0
+    # 한도·키 오류로 멈췄으면 0 이 아닌 값을 돌려준다: run_year.py 가 받다 만 자료로 다음 단계를 돌리지 않게 (2026-12-28)
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":

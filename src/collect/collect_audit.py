@@ -80,6 +80,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sample", type=int, default=0, help="시험용: 전체에서 무작위로 몇 곳 (시드 0 고정)")
     ap.add_argument("--sleep", type=float, default=0.15)
     a = ap.parse_args(argv)
+    stopped = False
 
     key = load_key()
     corps = corp_codes(key)
@@ -105,6 +106,7 @@ def main(argv=None) -> int:
         status[st] += 1
         if st in STOP_STATUS:
             print(f"\n중단: 상태 {st} {r.get('message', '')} — 한도 또는 키 문제. 내일 다시 돌리면 받은 것은 건너뜀")
+            stopped = True
             break
         rows += rows_of(c, r)
         if i % 200 == 0:
@@ -123,7 +125,8 @@ def main(argv=None) -> int:
         print(f"보고서별 행 수: {per}  (6 = 새 양식 별도·연결 / 3 = 예전 양식)")
         print(f"보고서가 2개 이상 온 회사: {int((multi > 1).sum())}곳 (결산월이 12월이 아니거나 정정보고서)")
     print(f"새로 부른 API {new:,}번 · 저장: {out}")
-    return 0
+    # 한도·키 오류로 멈췄으면 0 이 아닌 값을 돌려준다: run_year.py 가 받다 만 자료로 다음 단계를 돌리지 않게 (2026-12-28)
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":

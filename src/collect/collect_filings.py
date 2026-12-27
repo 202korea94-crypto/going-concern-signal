@@ -61,6 +61,7 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--sleep", type=float, default=0.15)
     a = ap.parse_args(argv)
+    stopped = False
     key = load_key()
     df = pd.read_csv(PROCESSED / f"audit_{a.year}.csv", dtype=str).fillna("")
     cur = df[(df.pos == "당기") & df.stlm_dt.str.startswith(str(a.year))].drop_duplicates("corp_code")
@@ -80,6 +81,7 @@ def main(argv=None) -> int:
         stat[st] += 1
         if st in STOP_STATUS:
             print(f"\n중단: 상태 {st} {d.get('message', '')} — 한도 또는 키 문제. 다시 돌리면 받은 것은 건너뜀")
+            stopped = True
             break
         o = original_of(d.get("list", []), r.stlm_dt[:7].replace("-", ".")) if st == "000" else None
         stat["원본 찾음" if o else "원본 못 찾음"] += 1
@@ -93,7 +95,8 @@ def main(argv=None) -> int:
         diff = res.orig_rcept_no.notna() & (res.orig_rcept_no != res.api_rcept_no)
         print(f"감사의견 API 접수번호와 원본이 다른 곳 {int(diff.sum()):,}곳 · 원본을 못 찾은 곳 {int(res.orig_rcept_no.isna().sum()):,}곳")
     print(f"상태: {dict(stat)} · 새로 부른 API {new:,}번 · 저장: {out}")
-    return 0
+    # 한도·키 오류로 멈췄으면 0 이 아닌 값을 돌려준다: run_year.py 가 받다 만 자료로 다음 단계를 돌리지 않게 (2026-12-28)
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":

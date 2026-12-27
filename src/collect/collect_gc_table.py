@@ -92,6 +92,7 @@ def main(argv=None) -> int:
     ap.add_argument("--original", action="store_true",
                     help="P0 보완 2: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만, 원본 보고서로 다시 받기 → gc_table_<연도>_orig.jsonl")
     a = ap.parse_args(argv)
+    stopped = False
     key = load_key()
     todo = target_reports(a.year)
     # v2 (2-2): 감사보고서 첨부의 계중불 판정 추가 / v3 (2-3): '계속기업' 문장 자체를 저장 → 규칙을 고쳐도 다시 받지 않음
@@ -129,6 +130,7 @@ def main(argv=None) -> int:
                 code = next((g for g in (st.groups() if st else ()) if g), "")
                 if code in ("020", "010", "011", "012", "901"):
                     print(f"\n중단: 상태 {code} — 한도 또는 키 문제. 다시 돌리면 이어서 받음")
+                    stopped = True
                     break
                 stat[f"오류 {code or '?'}"] += 1
                 continue
@@ -165,7 +167,8 @@ def main(argv=None) -> int:
     stat.setdefault("읽기 오류", 0)
     stat.setdefault("칸 부족 줄 있음", 0)
     print(f"\n결과: {dict(stat)}\n저장: {out}" + (f" · 읽기 오류 목록: {err_path}" if stat["읽기 오류"] else ""))
-    return 0
+    # 한도·키 오류로 멈췄으면 0 이 아닌 값을 돌려준다: run_year.py 가 받다 만 자료로 다음 단계를 돌리지 않게 (2026-12-28)
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":
