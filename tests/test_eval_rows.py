@@ -200,3 +200,13 @@ def test_opinion_class_free_text():
     for t in ["", "해당사항없음", "이촌회계법인", "(*1)", "예외사항없음", "(*1,*2)\n반기검토의견거절",
               "한국채택국제회계기준에 위배되어\n작성되었다는 점이 발견되지 아니함"]:
         assert c(t) == "?", t
+
+
+def test_original_filing_skips_deadline_extension_notice():
+    # 2026-12-31: '사업보고서제출기한연장신고서' 가 원본으로 골라져 평가일이 앞당겨지고 감사의견 표도 없었다
+    from src.collect.collect_filings import original_of
+    items = [{"rcept_no": "20230331000100", "rcept_dt": "20230331", "report_nm": "사업보고서제출기한연장신고서 (2022.12)"},
+             {"rcept_no": "20230407000200", "rcept_dt": "20230407", "report_nm": "사업보고서 (2022.12)"}]
+    o = original_of(items, "2022.12")
+    assert o["orig_rcept_no"] == "20230407000200" and o["n_versions"] == 1
+    assert original_of(items[:1], "2022.12") is None

@@ -89,6 +89,8 @@ def main(argv=None) -> int:
                     help="이미 받은 것도 다시 받음 — 기존 파일은 .bak 으로 옮김 (2026-12-22: 옛 양식 감사의견을 못 읽던 문제를 고친 뒤)")
     ap.add_argument("--redo-empty", action="store_true",
                     help="첨부 감사보고서는 있는데 '계속기업' 문장이 하나도 없는 보고서만 다시 받음 (인코딩 수정 뒤, 2026-12-24). 기존 파일은 .empty.bak 로 복사")
+    ap.add_argument("--redo-no-table", action="store_true",
+                    help="감사의견 표를 하나도 못 읽은 보고서만 다시 받음 (제목 양식 수정 뒤, 2026-12-31). 기존 파일은 .notable.bak 로 복사")
     ap.add_argument("--original", action="store_true",
                     help="P0 보완 2: 감사의견 API 가 정정본을 준 회사 + API 당기 의견이 빈 회사만, 원본 보고서로 다시 받기 → gc_table_<연도>_orig.jsonl")
     a = ap.parse_args(argv)
@@ -109,6 +111,12 @@ def main(argv=None) -> int:
         out.with_suffix(".jsonl.empty.bak").write_text("\n".join(lines) + "\n", encoding="utf-8")
         out.write_text("".join(l + "\n" for l in keep), encoding="utf-8")
         print(f"문장 0개 보고서 {len(lines) - len(keep):,}개를 다시 받음 (원래 파일 → {out.with_suffix('.jsonl.empty.bak').name})")
+    if a.redo_no_table and out.exists():
+        lines = [l for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+        keep = [l for l in lines if (d := json.loads(l))["rows"] or d.get("table")]
+        out.with_suffix(".jsonl.notable.bak").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out.write_text("".join(l + "\n" for l in keep), encoding="utf-8")
+        print(f"표 없는 보고서 {len(lines) - len(keep):,}개를 다시 받음 (원래 파일 → {out.with_suffix('.jsonl.notable.bak').name})")
     done = {json.loads(l)["rcept_no"] for l in out.read_text(encoding="utf-8").splitlines() if l.strip()} if out.exists() else set()
     todo = todo[~todo.rcept_no.isin(done)]
     if a.limit:

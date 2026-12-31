@@ -45,7 +45,10 @@ def filings(corp_code: str, year: int, key: str, sleep: float) -> dict:
 def original_of(items: list[dict], stlm_ym: str) -> dict | None:
     """그 결산월(YYYY.MM) 사업보고서 중 가장 먼저 접수된 것. 정정본은 이름 앞에 '[기재정정]' 등이 붙지만, 원본이 목록에 없을 수도 있어
     이름으로 거르지 않고 접수번호 순서로 고른다. 원본인지(is_amend)는 따로 남긴다."""
-    same = [x for x in items if (m := PERIOD.search(x.get("report_nm", ""))) and f"{m.group(1)}.{m.group(2)}" == stlm_ym]
+    # '사업보고서제출기한연장신고서 (2022.12)' 도 같은 정기공시 목록·같은 결산월로 나온다. 보고서가 아니라 늦게 내겠다는 신고라
+    # 원본으로 고르면 평가일이 실제 공시보다 앞당겨지고 감사의견 표도 없다 (2026-12-31: 원본 표 없음 표본 25개 중 15개)
+    same = [x for x in items if (m := PERIOD.search(x.get("report_nm", ""))) and f"{m.group(1)}.{m.group(2)}" == stlm_ym
+            and "제출기한연장" not in x.get("report_nm", "")]
     if not same:
         return None
     first = min(same, key=lambda x: x["rcept_no"])

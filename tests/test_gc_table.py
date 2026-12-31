@@ -81,3 +81,20 @@ def test_header_not_taken_from_emphasis_cell():
     rows = gc_rows(xml)
     assert rows[0]["pos"] == "당기" and rows[0]["opinion"] == "의견거절" and rows[0]["gc_col"] is False
     assert "계속기업" in rows[0]["emphs"]
+
+
+def test_old_heading_without_name_subtitle():
+    # 2019~2021 양식: '명칭 및 감사의견' 소제목 없이 'V. 감사인의 감사의견 등' 아래 표. 첫 표가 감사의견 표가 아니어도 건너뛴다
+    tr = lambda cells, tag="TD": "<TR>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</TR>"
+    xml = ("<TITLE>V. 감사인의 감사의견 등</TITLE><P>1. 감 사 인(공인회계사)의 감사의견 등</P>"
+           "<TABLE>" + tr(["제 10 기", "제 9 기"]) + "</TABLE>"
+           "<TABLE>" + tr(["사업연도", "감사인", "감사의견", "강조사항 등"], "TH")
+           + tr(["제10기(당기)", "가회계법인", "의견거절", "-"]) + "</TABLE>"
+           "<TITLE>VI. 이사회 등 회사의 기관에 관한 사항</TITLE><TABLE>" + tr(["감사의견", "x"]) + "</TABLE>")
+    cur = current_row(gc_rows(xml))
+    assert cur["opinion"] == "의견거절"
+
+
+def test_old_heading_no_audit_table_stays_empty():
+    xml = "<TITLE>V. 감사인의 감사의견 등</TITLE><P>표 없음</P><TITLE>VI. 다음 장</TITLE><TABLE><TR><TD>감사의견</TD></TR></TABLE>"
+    assert gc_rows(xml) == []

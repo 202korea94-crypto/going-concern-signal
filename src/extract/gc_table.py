@@ -23,13 +23,32 @@ def audit_table(xml: str) -> list[list[str]]:
     sec = xml.find("회계감사인의 감사의견 등", xml.find("회계감사인의 감사의견 등") + 1)   # 첫 번째는 목차
     i = xml.find("회계감사인의 명칭 및 감사의견", max(sec, 0))
     if i < 0:
-        return []
+        return _table_after_section(xml)
     j = xml.find("<TABLE", i)
     k = xml.find("</TABLE>", j)
     if j < 0 or k < 0:
         return []
     rows = re.findall(r"<TR\b[^>]*>(.*?)</TR>", xml[j:k], re.S | re.I)
     return [[_text(c[1]) for c in CELL.findall(r)] for r in rows]
+
+
+def _table_after_section(xml: str) -> list[list[str]]:
+    """'명칭 및 감사의견' 소제목이 없는 양식: 'V. (회계)감사인의 감사의견 등' 제목 뒤에서 머리줄에 '감사의견'이 있는 첫 표.
+    왜: 2019~2021 보고서 다수는 '1. 감사인(공인회계사)의 감사의견 등', 2022~ 일부는 '가. 감사의견'·'가. 연결재무제표에 대한
+    감사인의 감사의견' 처럼 소제목이 달라 표를 통째로 놓쳤다 (2026-12-31: 원본 표 없음 표본 25개 중 10개).
+    제목 바로 뒤 첫 표가 감사의견 표가 아닌 보고서도 있어(기수만 적힌 표) 머리줄을 확인한다."""
+    heads = list(re.finditer(r"<TITLE[^>]*>[^<]*감사인의\s*감사의견\s*등\s*</TITLE>", xml))
+    if not heads:
+        return []
+    start = heads[-1].end()
+    nxt = re.search(r"<TITLE[^>]*>\s*(VI|Ⅵ)\.", xml[start:])        # 다음 큰 장(VI.)에 들어가면 그만 찾는다
+    end = start + nxt.start() if nxt else len(xml)
+    for t in re.finditer(r"<TABLE\b.*?</TABLE>", xml[start:end], re.S | re.I):
+        rows = re.findall(r"<TR\b[^>]*>(.*?)</TR>", t.group(0), re.S | re.I)
+        cells = [[_text(c[1]) for c in CELL.findall(r)] for r in rows]
+        if any(any(c.replace(" ", "").startswith("감사의견") for c in r) for r in cells[:3]):
+            return cells
+    return []
 
 
 def gc_rows(xml: str, skipped: list | None = None) -> list[dict]:
